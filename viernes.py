@@ -76,6 +76,7 @@ TONO = min(2.0, max(0.5, flotante_de_entorno("VIERNES_TONO", 1.1)))  # solo andr
 VOZ_EDGE = os.getenv("VIERNES_VOZ_EDGE", "es-CL-CatalinaNeural")  # voz neural femenina (edge-tts)
 SEGUNDOS_GRABACION = entero_de_entorno("VIERNES_SEGUNDOS", 7)  # Duración de cada orden por voz
 SEGUNDOS_CONFIRMACION = 3  # Duración de la respuesta sí/no
+VENTANA_SEG = 120  # Segundos que se abre la ventana si no se oye nada
 TIMEOUT_COMANDO = 180  # Segundos máximos que puede tardar un comando
 MAX_PASOS = 15  # Llamadas al modelo por orden (evita bucles)
 MAX_HISTORIAL = 40  # Mensajes que se conservan en la sesión
@@ -622,18 +623,31 @@ def transcribir():
     return texto
 
 
+def abrir_ventana():
+    """Ejecuta pantalla.py ventana VENTANA_SEG en segundo plano cuando no se oye nada."""
+    try:
+        ruta_pantalla = os.path.expanduser("~/viernes/pantalla.py")
+        subprocess.Popen([sys.executable, ruta_pantalla, "ventana", str(VENTANA_SEG)])
+    except Exception:
+        pass
+
+
 def escuchar_voz(segundos):
     try:
-        r = vad.grabar_hasta_silencio(RUTA_M4A, maximo=30)
+        r = vad.grabar_hasta_silencio(RUTA_M4A, maximo=20)
     except Exception:
         r = None
 
     if r is not None:
         if not r.get("voz"):
+            abrir_ventana()
             return None
         return transcribir() if convertir_audio_wav() else None
 
-    return transcribir() if grabar_audio(segundos) else None
+    res = transcribir() if grabar_audio(segundos) else None
+    if res is None:
+        abrir_ventana()
+    return res
 
 
 def escuchar():

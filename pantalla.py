@@ -46,6 +46,7 @@ def _groq_permitido():
 GUIA = """CONTROL DE PANTALLA  (python ~/viernes/pantalla.py COMANDO)
 
   leer                              lista lo que hay en pantalla; cada línea: (x,y) tipo "texto" [descripción] banderas
+  ventana N                         activa durante N segundos la ventana de escucha directa para «viernes»
   ver [-o foto.jpg]                 toma una captura de pantalla y devuelve su ruta para que la veas
   volver                            regresa a la app que el usuario tenía abierta antes de llamar a Viernes
   captura [-o foto.jpg]             guarda una foto de la pantalla (para apps cuyo texto no se puede leer)
@@ -1984,6 +1985,8 @@ def main():
     p = sub.add_parser("poner_mesa")
     p.add_argument("--casilla", type=int, default=None)
     sub.add_parser("coordenadas")
+    p = sub.add_parser("ventana")
+    p.add_argument("segundos", type=int, nargs="?", default=10)
     a = ap.parse_args()
 
     if a.cmd in (None, "ayuda"):
@@ -2119,6 +2122,8 @@ def main():
         print("Esperando 10 segundos antes de poner mesa...")
         time.sleep(10)
         poner_mesa(config, casilla=a.casilla)
+    elif a.cmd == "ventana":
+        terminar(pedir({"c": "ventana", "segundos": a.segundos}))
     elif a.cmd == "coordenadas":
         print("Esperando 10 segundos antes de leer coordenadas...")
         time.sleep(10)
