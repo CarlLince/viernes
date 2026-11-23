@@ -35,26 +35,36 @@ INICIO_VOZ = 0.15         # segundos de voz seguida para dar por empezada la ord
 FIN_SILENCIO = 1.0        # segundos callado, después de hablar, para terminar (sube a 1.3 si te corta)
 ESPERA_INICIO = 5.0       # segundos máximos esperando a que empieces a hablar
 UMBRAL_MIN = 350          # volumen mínimo (0 a 32767) para contar como voz
-FACTOR_RUIDO = 3.0        # la voz debe superar 3 veces el ruido de fondo
-CALIBRACION = 20          # cuadros (0.4 s) para medir el ruido de fondo al empezar
-RUIDO_MAX = 450           # tope del ruido de fondo medido (si hablas de inmediato, no lo confunde con voz)
+FACTOR_RUIDO = 2.5        # la voz debe superar este factor relativo al ruido de fondo
+CALIBRACION = 20          # cuadros (0.4 s) para medir el ruido de fondo inicial
+RUIDO_MAX_INICIAL = 450   # tope del ruido inicial si hablas de inmediato (protege inicio)
+RUIDO_MAX_ALTO = 10000    # tope máximo del piso de ruido en ambientes muy ruidosos
+VENTANA_RUIDO = 150       # cuadros de ventana móvil para medir el piso de ruido (~3 segundos)
+VENTANA_ESTABLE = 100     # cuadros (~2 s) para verificar estabilidad de señal ruidosa
+VARIACION_MAX_ESTABLE = 0.45  # coef de variación máximo (std/mean) para considerar ruido estable
 
 # Formatos que se prueban, del mejor al peor: (codificador, extensión)
 FORMATOS = [("aac", ".aac"), ("amr_wb", ".3gp"), ("amr_nb", ".3gp")]
 
 
 class Detector:
-    """Decide, cuadro por cuadro, cuándo empieza y cuándo termina la voz."""
+    """Decide, cuadro por cuadro, cuándo empieza y cuándo termina la voz adaptándose al ruido."""
 
-    def __init__(self):
+    def __init__(self, maximo=15.0):
+        self.maximo = maximo
         self.t = 0.0
+        self.n_cuadros = 0
         self.ruido = None
         self.empezo = False
         self.fin = False
+        self.razon = None
         self.t_inicio = None
         self.t_fin = None
+        self.cuadro_inicio = None
+        self.cuadro_fin = None
         self.pico = 0.0
         self._calib = []
+        self._hist_rms = []
         self._voz_seguida = 0.0
         self._silencio = 0.0
 
@@ -62,43 +72,93 @@ class Detector:
     def umbral(self):
         return max(UMBRAL_MIN, (self.ruido or 0.0) * FACTOR_RUIDO)
 
+    def _actualizar_piso_ruido(self, rms):
+        self._hist_rms.append(rms)
+        if len(self._hist_rms) > VENTANA_RUIDO:
+            self._hist_rms.pop(0)
+
+        # 1. Percentil bajo (p10) de los últimos ~3 s
+        v_ord = sorted(self._hist_rms)
+        p10 = v_ord[max(0, int(len(v_ord) * 0.10))]
+
+        # 2. Evaluación de estabilidad en los últimos ~2 s
+        estabilizar = False
+        if len(self._hist_rms) >= VENTANA_ESTABLE:
+            sub = self._hist_rms[-VENTANA_ESTABLE:]
+            prom = sum(sub) / len(sub)
+            if prom > 0:
+                var = sum((x - prom) ** 2 for x in sub) / len(sub)
+                desv = math.sqrt(var)
+                if (desv / prom) < VARIACION_MAX_ESTABLE:
+                    estabilizar = True
+
+        # Si no estamos en medio de una voz activa o si la señal es un ruido ambiental estable
+        if not self.empezo or estabilizar:
+            nuevo_piso = min(max(p10, prom if estabilizar else p10), RUIDO_MAX_ALTO)
+            if self.ruido is None:
+                self.ruido = nuevo_piso
+            else:
+                # Transición suave
+                self.ruido = self.ruido * 0.9 + nuevo_piso * 0.1
+
     def procesar(self, rms):
+        if self.fin:
+            return
         self.t += PASO
+        self.n_cuadros += 1
         self.pico = max(self.pico, rms)
+
         if self.ruido is None:
-            # Primeros cuadros: se mide el ruido de fondo y luego se revisan con ese dato,
-            # para no perder una orden muy corta dicha de inmediato.
             self._calib.append((self.t, rms))
             if len(self._calib) < CALIBRACION:
                 return
             niveles = sorted(r for _, r in self._calib if r > 1.0) or [0.0]
-            self.ruido = min(niveles[len(niveles) // 10], RUIDO_MAX)
+            piso_ini = niveles[len(niveles) // 10]
+            self.ruido = min(piso_ini, RUIDO_MAX_INICIAL)
             pendientes, self._calib = self._calib, []
-            for t, r in pendientes:
-                self._evaluar(t, r)
+            for t_item, r_item in pendientes:
+                self._hist_rms.append(r_item)
+                self._evaluar(t_item, r_item)
             return
+
+        self._actualizar_piso_ruido(rms)
         self._evaluar(self.t, rms)
 
     def _evaluar(self, t, rms):
         if self.fin:
             return
+
         if not self.empezo:
             if rms > self.umbral:
                 self._voz_seguida += PASO
                 if self._voz_seguida >= INICIO_VOZ:
                     self.empezo = True
                     self.t_inicio = t - self._voz_seguida
+                    self.cuadro_inicio = max(0, self.n_cuadros - int(self._voz_seguida / PASO))
                     self._silencio = 0.0
             else:
                 self._voz_seguida = 0.0
-                self.ruido = self.ruido * 0.97 + rms * 0.03   # el ruido de fondo se adapta
-        elif rms > self.umbral * 0.6:
-            self._silencio = 0.0
-        else:
-            self._silencio += PASO
-            if self._silencio >= FIN_SILENCIO:
+
+            if not self.empezo and t >= ESPERA_INICIO:
                 self.fin = True
-                self.t_fin = t
+                self.razon = "sin_voz"
+                return
+
+        else:
+            if rms > self.umbral * 0.6:
+                self._silencio = 0.0
+            else:
+                self._silencio += PASO
+                if self._silencio >= FIN_SILENCIO:
+                    self.fin = True
+                    self.t_fin = t
+                    self.cuadro_fin = self.n_cuadros
+                    self.razon = "silencio"
+                    return
+
+        if t >= self.maximo:
+            self.fin = True
+            self.razon = "maximo"
 
 
 def _rms(muestras):
@@ -339,10 +399,9 @@ def _grabar_con_app(ruta, maximo):
         return None
     cuadro_bytes = MUESTRAS * 2
     pcm = bytearray()
-    ruido = umbral = None
-    arranca = ultima = primero = razon = None
-    pico = visto = 0.0
-    n = 0
+    det = Detector(maximo=maximo)
+    primero = None
+    visto = 0.0
     try:
         s.sendall((json.dumps({"t": clave, "c": "mic"}) + "\n").encode("utf-8"))
         s.settimeout(3.0)
@@ -355,49 +414,25 @@ def _grabar_con_app(ruta, maximo):
         if saludo != b"VMIC":
             return None
         pendiente = b""
-        ruidos = []
-        seguidos = 0
-        while razon is None:
+        while not det.fin:
             try:
                 trozo = s.recv(4096)
             except OSError:
                 trozo = b""
             if not trozo:
-                razon = "corte"
+                det.razon = det.razon or "corte"
                 break
             if primero is None:
                 primero = time.time() - t0
             pendiente += trozo
-            while razon is None and len(pendiente) >= cuadro_bytes:
+            while not det.fin and len(pendiente) >= cuadro_bytes:
                 cuadro, pendiente = pendiente[:cuadro_bytes], pendiente[cuadro_bytes:]
                 pcm += cuadro
-                n += 1
                 nivel = _rms_cuadro(cuadro)
                 visto = max(visto, nivel)
-                if n <= CALIBRACION:
-                    ruidos.append(nivel)
-                    if n == CALIBRACION:
-                        ruido = min(sum(ruidos) / len(ruidos), RUIDO_MAX)
-                        umbral = max(UMBRAL_MIN, ruido * FACTOR_RUIDO)
-                    continue
-                if n == CALIBRACION + 25 and visto == 0.0:
-                    return None                      # el micrófono de la app llegó mudo: se usa el de siempre
-                if nivel > umbral:
-                    pico = max(pico, nivel)
-                    seguidos += 1
-                    if arranca is None and seguidos * PASO >= INICIO_VOZ:
-                        arranca = n - seguidos
-                    if arranca is not None:
-                        ultima = n
-                else:
-                    seguidos = 0
-                if arranca is None:
-                    if (n - CALIBRACION) * PASO >= ESPERA_INICIO:
-                        razon = "sin_voz"
-                elif (n - ultima) * PASO >= FIN_SILENCIO:
-                    razon = "silencio"
-                if razon is None and n * PASO >= maximo:
-                    razon = "maximo"
+                if det.n_cuadros == CALIBRACION + 25 and visto == 0.0:
+                    return None                      # el micrófono de la app llegó mudo
+                det.procesar(nivel)
     except OSError:
         return None
     finally:
@@ -405,24 +440,30 @@ def _grabar_con_app(ruta, maximo):
             s.close()
         except OSError:
             pass
-    if n == 0 or (razon == "corte" and arranca is None):
+
+    if det.n_cuadros == 0 or (det.razon == "corte" and not det.empezo):
         return None
     t1 = time.time()
-    voz = arranca is not None
+    razon = det.razon or ("silencio" if det.fin else "corte")
+    voz = det.empezo
     if voz:
-        ini = max(0, arranca - ANTES_VOZ) * cuadro_bytes
-        fin = len(pcm) if razon in ("maximo", "corte") else min(n, ultima + DESPUES_VOZ) * cuadro_bytes
+        arranca_cuadro = det.cuadro_inicio or 0
+        ultima_cuadro = (det.cuadro_fin - int(FIN_SILENCIO / PASO)) if det.cuadro_fin else det.n_cuadros
+        ini = max(0, arranca_cuadro - ANTES_VOZ) * cuadro_bytes
+        fin = len(pcm) if razon in ("maximo", "corte") else min(len(pcm), (ultima_cuadro + DESPUES_VOZ) * cuadro_bytes)
         recorte = pcm[ini:fin]
         if not _guardar_pcm(recorte, ruta):
             return None
         segundos = len(recorte) / 2 / RATE
     else:
-        segundos = max(0, n - CALIBRACION) * PASO
+        segundos = round(det.t, 2)
+
     return {
         "voz": voz, "segundos": round(segundos, 2), "razon": razon,
-        "ruido": int(ruido or 0), "umbral": int(umbral or 0), "pico": int(pico),
+        "ruido": int(det.ruido or 0), "umbral": int(det.umbral), "pico": int(det.pico),
         "arranque": round(primero or 0.0, 2),
-        "habla_de": round((arranca or 0) * PASO, 2), "habla_hasta": round((ultima or 0) * PASO, 2),
+        "habla_de": round(det.t_inicio or 0.0, 2),
+        "habla_hasta": round((det.t_fin - FIN_SILENCIO) if det.t_fin else det.t, 2),
         "cierre": round(time.time() - t1, 2),
     }
 
@@ -452,7 +493,7 @@ def _grabar_hasta_silencio_termux(ruta, maximo=15.0):
         return None
     proc, parar = fuente
 
-    det = Detector()
+    det = Detector(maximo=maximo)
     buf = b""
     todo = bytearray()
     fd = proc.stdout.fileno()
@@ -462,11 +503,10 @@ def _grabar_hasta_silencio_termux(ruta, maximo=15.0):
     razon = None
     t_fin_det = t_grab
     try:
-        while razon is None:
-            if time.time() - t_grab >= maximo:
-                razon = "maximo"
-            elif not det.empezo and det.t >= ESPERA_INICIO:
-                razon = "sin_voz"
+        while not det.fin:
+            if time.time() - t_grab >= maximo + 1.0:
+                det.fin = True
+                det.razon = "maximo"
             elif select.select([fd], [], [], 0.1)[0]:
                 datos = os.read(fd, 4096)
                 if not datos:
@@ -484,14 +524,15 @@ def _grabar_hasta_silencio_termux(ruta, maximo=15.0):
                     if sys.byteorder == "big":
                         m.byteswap()
                     det.procesar(_rms(m))
-                if det.fin:
-                    razon = "silencio"
             elif time.time() - ultimo_dato > 2.5:
                 razon = "error"
+                break
     finally:
         t_fin_det = time.time()
         _cerrar_fuente(proc, parar)
         _parar_en_segundo_plano()      # no se espera a que Android cierre el grabador
+
+    razon = det.razon or razon or "error"
 
     info = {
         "segundos": round(det.t, 1),
@@ -628,7 +669,7 @@ def diagnostico():
 
 
 def prueba():
-    if not _formato_elegido():
+    if not _formato_elegido() and not _usar_app():
         print("Primero corre:  python vad.py formatos")
         return
     ruta = os.path.join(DIR, "vad_prueba.m4a")
@@ -640,7 +681,7 @@ def prueba():
     if r is None:
         print("No pudo oír en vivo; Viernes usaría la grabación de siempre.")
         return
-    print("Ruido de fondo=%d, umbral=%d, pico de tu voz=%d" % (r["ruido"], r["umbral"], r["pico"]))
+    print("Piso de ruido=%d, umbral=%d, pico=%d, razón=%s" % (r["ruido"], r["umbral"], r["pico"], r["razon"]))
     if r["voz"]:
         print("Desglose: el grabador tardó %.1f s en dar audio | hablaste de %.1f s a %.1f s | "
               "cerrar y guardar tardó %.1f s" % (r["arranque"], r["habla_de"], r["habla_hasta"], r["cierre"]))

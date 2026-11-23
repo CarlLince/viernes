@@ -23,6 +23,19 @@ El prompt trae un manual de lo que puede hacer en el teléfono (abrir apps, mús
 Termux:API...). Puedes añadirle notas propias en notas.txt, junto a este archivo.
 """
 
+import socket
+import sys
+
+def _intentar_despertar_existente():
+    try:
+        with socket.create_connection(("127.0.0.1", 47632), timeout=0.3) as s:
+            s.sendall(b"despertar\n")
+            sys.exit(0)
+    except (OSError, socket.timeout):
+        pass
+
+_intentar_despertar_existente()
+
 import base64
 import argparse
 import atexit
@@ -33,7 +46,6 @@ import shlex
 import shutil
 import signal
 import subprocess
-import sys
 import time
 import unicodedata
 import urllib.error
@@ -627,26 +639,82 @@ def abrir_ventana():
     """Ejecuta pantalla.py ventana VENTANA_SEG en segundo plano cuando no se oye nada."""
     try:
         ruta_pantalla = os.path.expanduser("~/viernes/pantalla.py")
-        subprocess.Popen([sys.executable, ruta_pantalla, "ventana", str(VENTANA_SEG)])
+        subprocess.Popen(
+            [sys.executable, ruta_pantalla, "ventana", str(VENTANA_SEG)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     except Exception:
         pass
 
 
+def esperar_despertar(segundos=VENTANA_SEG):
+    """Abre un servidor TCP en 127.0.0.1:47632 durante `segundos`.
+
+    Si recibe el texto 'despertar', devuelve True; de lo contrario devuelve False.
+    """
+    cara.estado("reposo")
+    print(f"Modo dormido por {segundos} s. Esperando señal de despertar en 127.0.0.1:47632...")
+    try:
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", 47632))
+        server.listen(1)
+        server.settimeout(segundos)
+    except Exception:
+        return False
+
+    inicio = time.time()
+    despertado = False
+    try:
+        while True:
+            tiempo_restante = segundos - (time.time() - inicio)
+            if tiempo_restante <= 0:
+                break
+            server.settimeout(tiempo_restante)
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                break
+            except Exception:
+                break
+
+            with conn:
+                try:
+                    conn.settimeout(2.0)
+                    datos = conn.recv(1024).decode("utf-8", "ignore").strip()
+                    if "despertar" in datos.lower():
+                        despertado = True
+                        break
+                except Exception:
+                    pass
+    except Exception as e:
+        print(f"[Aviso] Error en esperas del servidor TCP: {e}")
+    finally:
+        try:
+            server.close()
+        except Exception:
+            pass
+
+    return despertado
+
+
 def escuchar_voz(segundos):
     try:
-        r = vad.grabar_hasta_silencio(RUTA_M4A, maximo=20)
+        r = vad.grabar_hasta_silencio(RUTA_M4A, maximo=30)
     except Exception:
         r = None
 
     if r is not None:
         if not r.get("voz"):
             abrir_ventana()
-            return None
+            return "SIN_VOZ"
         return transcribir() if convertir_audio_wav() else None
 
     res = transcribir() if grabar_audio(segundos) else None
     if res is None:
         abrir_ventana()
+        return "SIN_VOZ"
     return res
 
 
@@ -657,6 +725,19 @@ def escuchar():
         if MODO_TEXTO:
             return input("Tú: ").strip() or None
         texto = escuchar_voz(SEGUNDOS_GRABACION)
+        if texto == "SIN_VOZ":
+            ruta_pantalla = os.path.expanduser("~/viernes/pantalla.py")
+            res_ventana = ejecutar_externo(
+                [sys.executable, ruta_pantalla, "ventana", str(VENTANA_SEG)],
+                timeout=5,
+            )
+            if res_ventana and res_ventana.returncode == 0:
+                lineas = res_ventana.stdout.decode("utf-8", errors="replace").splitlines()
+                if lineas and lineas[0].startswith("OK"):
+                    if esperar_despertar():
+                        hablar("De vuelta, jefe.")
+                        return None
+            return "SALIR_SILENCIOSO"
         if texto:
             return texto
         return input("Escribe tu orden (o presiona Enter para reintentar): ").strip() or None
@@ -1035,6 +1116,8 @@ def main():
             orden = escuchar()
             if not orden:
                 continue
+            if orden == "SALIR_SILENCIOSO":
+                break
             if es_salida(orden):
                 hablar("Apagando sistemas. Buenas noches, jefe.")
                 break
