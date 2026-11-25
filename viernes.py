@@ -23,16 +23,40 @@ El prompt trae un manual de lo que puede hacer en el teléfono (abrir apps, mús
 Termux:API...). Puedes añadirle notas propias en notas.txt, junto a este archivo.
 """
 
+import os
 import socket
 import sys
+from datetime import datetime
+
+LOG_VIERNES = os.path.expanduser("~/viernes/viernes.log")
+
+def log_evento(motivo):
+    """Escribe una línea con fecha, hora y motivo en ~/viernes/viernes.log."""
+    try:
+        os.makedirs(os.path.dirname(LOG_VIERNES), exist_ok=True)
+        with open(LOG_VIERNES, "a", encoding="utf-8") as f:
+            marca = datetime.now().isoformat(timespec="seconds")
+            f.write(f"{marca}\t{motivo}\n")
+    except OSError:
+        pass
+
+PUERTO_DESPERTAR = 47650
 
 def _intentar_despertar_existente():
+    log_evento(f"arranque pid={os.getpid()}: buscando Viernes dormido")
     try:
-        with socket.create_connection(("127.0.0.1", 47632), timeout=0.3) as s:
+        with socket.create_connection(("127.0.0.1", PUERTO_DESPERTAR), timeout=0.5) as s:
             s.sendall(b"despertar\n")
-            sys.exit(0)
-    except (OSError, socket.timeout):
-        pass
+            s.settimeout(0.5)
+            respuesta = s.recv(1024).decode("utf-8", "ignore")
+            log_evento(f"respuesta: {respuesta.strip()}")
+            if respuesta.startswith("VIERNES-OK"):
+                sys.exit(0)
+    except (OSError, socket.timeout) as e:
+        if isinstance(e, ConnectionRefusedError) or (isinstance(e, OSError) and e.errno in (111, 61)):
+            log_evento("sin servidor")
+        else:
+            log_evento(f"error: {e}")
 
 _intentar_despertar_existente()
 
@@ -40,7 +64,6 @@ import base64
 import argparse
 import atexit
 import json
-import os
 import re
 import shlex
 import shutil
@@ -50,8 +73,8 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
-from datetime import datetime
 
+import traceback
 import cara
 import notas
 import seguridad
@@ -635,33 +658,21 @@ def transcribir():
     return texto
 
 
-def abrir_ventana():
-    """Ejecuta pantalla.py ventana VENTANA_SEG en segundo plano cuando no se oye nada."""
-    try:
-        ruta_pantalla = os.path.expanduser("~/viernes/pantalla.py")
-        subprocess.Popen(
-            [sys.executable, ruta_pantalla, "ventana", str(VENTANA_SEG)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except Exception:
-        pass
-
-
 def esperar_despertar(segundos=VENTANA_SEG):
-    """Abre un servidor TCP en 127.0.0.1:47632 durante `segundos`.
+    """Abre un servidor TCP en 127.0.0.1:PUERTO_DESPERTAR durante `segundos`.
 
-    Si recibe el texto 'despertar', devuelve True; de lo contrario devuelve False.
+    Si recibe el texto 'despertar', responde 'VIERNES-OK' y devuelve True; de lo contrario devuelve False.
     """
+    log_evento("modo dormido")
     cara.estado("reposo")
-    print(f"Modo dormido por {segundos} s. Esperando señal de despertar en 127.0.0.1:47632...")
+    print(f"Modo dormido por {segundos} s. Esperando señal de despertar en 127.0.0.1:{PUERTO_DESPERTAR}...")
     try:
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server.bind(("127.0.0.1", 47632))
+        server.bind(("127.0.0.1", PUERTO_DESPERTAR))
         server.listen(1)
-        server.settimeout(segundos)
-    except Exception:
+    except Exception as e:
+        print(f"[Aviso] no pude dormir: {e}")
         return False
 
     inicio = time.time()
@@ -679,13 +690,22 @@ def esperar_despertar(segundos=VENTANA_SEG):
             except Exception:
                 break
 
-            with conn:
+            try:
+                conn.settimeout(2.0)
+                datos = conn.recv(1024).decode("utf-8", "ignore").strip()
+                log_evento(f"conexión recibida: {datos}")
+                if "despertar" in datos.lower():
+                    try:
+                        conn.sendall(b"VIERNES-OK\n")
+                    except Exception:
+                        pass
+                    despertado = True
+                    break
+            except Exception:
+                pass
+            finally:
                 try:
-                    conn.settimeout(2.0)
-                    datos = conn.recv(1024).decode("utf-8", "ignore").strip()
-                    if "despertar" in datos.lower():
-                        despertado = True
-                        break
+                    conn.close()
                 except Exception:
                     pass
     except Exception as e:
@@ -696,6 +716,10 @@ def esperar_despertar(segundos=VENTANA_SEG):
         except Exception:
             pass
 
+    if despertado:
+        log_evento("despertado")
+    else:
+        log_evento("tiempo agotado sin señal")
     return despertado
 
 
@@ -707,13 +731,11 @@ def escuchar_voz(segundos):
 
     if r is not None:
         if not r.get("voz"):
-            abrir_ventana()
             return "SIN_VOZ"
         return transcribir() if convertir_audio_wav() else None
 
     res = transcribir() if grabar_audio(segundos) else None
     if res is None:
-        abrir_ventana()
         return "SIN_VOZ"
     return res
 
@@ -726,17 +748,23 @@ def escuchar():
             return input("Tú: ").strip() or None
         texto = escuchar_voz(SEGUNDOS_GRABACION)
         if texto == "SIN_VOZ":
+            log_evento(f"sin voz {SEGUNDOS_GRABACION} s")
             ruta_pantalla = os.path.expanduser("~/viernes/pantalla.py")
             res_ventana = ejecutar_externo(
                 [sys.executable, ruta_pantalla, "ventana", str(VENTANA_SEG)],
                 timeout=5,
             )
-            if res_ventana and res_ventana.returncode == 0:
-                lineas = res_ventana.stdout.decode("utf-8", errors="replace").splitlines()
-                if lineas and lineas[0].startswith("OK"):
-                    if esperar_despertar():
-                        hablar("De vuelta, jefe.")
-                        return None
+            lineas = res_ventana.stdout.decode("utf-8", errors="replace").splitlines() if res_ventana else []
+            primera_linea = lineas[0].strip() if lineas else (res_ventana.stderr.decode("utf-8", errors="replace").strip() if res_ventana and res_ventana.stderr else "sin respuesta")
+            exito = primera_linea.startswith("OK") or "Ya hay una ventana abierta" in primera_linea
+            if exito:
+                log_evento(f"la app respondió: {primera_linea}")
+                if esperar_despertar():
+                    hablar("De vuelta, jefe.")
+                    return None
+            else:
+                print(f"[Aviso] la app no abrió la ventana: {primera_linea}")
+                log_evento(f"la app no abrió la ventana: {primera_linea}")
             return "SALIR_SILENCIOSO"
         if texto:
             return texto
@@ -1117,8 +1145,10 @@ def main():
             if not orden:
                 continue
             if orden == "SALIR_SILENCIOSO":
+                log_evento("cierre por falta de voz/ventana")
                 break
             if es_salida(orden):
+                log_evento("cierre a petición del usuario")
                 hablar("Apagando sistemas. Buenas noches, jefe.")
                 break
             if pide_modo(orden, PALABRAS_TEXTO):
@@ -1135,4 +1165,14 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        log_evento("interrumpido por teclado")
+        print("\nVIERNES detenido.")
+    except Exception as e:
+        tb = traceback.format_exc().strip()
+        msg_error = f"error: {e}\n{tb}"
+        log_evento(msg_error)
+        print(f"[Error grave] {e}")
+        sys.exit(1)
