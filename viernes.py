@@ -24,6 +24,7 @@ Termux:API...). Puedes añadirle notas propias en notas.txt, junto a este archiv
 """
 
 import os
+import select
 import socket
 import sys
 from datetime import datetime
@@ -123,12 +124,27 @@ NOTIFICAR = True  # Avisos también como notificación de Android (requiere term
 PAUSA_POR_CODIGO = {429: 300, 500: 120, 503: 120, 504: 120, 404: 3600}
 
 
+OPENAI_URL = os.getenv("VIERNES_OPENAI_URL", "").strip()
+OPENAI_KEY = os.getenv("VIERNES_OPENAI_KEY", "").strip()
+OPENAI_MODELOS = [m.strip() for m in os.getenv("VIERNES_OPENAI_MODELOS", "").split(",") if m.strip()]
+
+
+def leer_modelos_openai():
+    if OPENAI_URL and OPENAI_KEY and OPENAI_MODELOS:
+        return [f"openai:{m}" for m in OPENAI_MODELOS]
+    return []
+
+
 def leer_modelos():
     """Lista de modelos en orden de preferencia, sin repetidos."""
+    openai_models = leer_modelos_openai()
+    if os.getenv("VIERNES_SOLO_OPENAI") == "1":
+        return list(dict.fromkeys(openai_models))
     modelos = [m.strip() for m in os.getenv("VIERNES_MODELOS", "").split(",") if m.strip()]
     if not modelos:
         principal = os.getenv("VIERNES_MODELO", "").strip()
         modelos = ([principal] if principal else []) + MODELOS_POR_DEFECTO
+    modelos = modelos + openai_models
     return list(dict.fromkeys(modelos))
 
 
@@ -662,60 +678,100 @@ def esperar_despertar(segundos=VENTANA_SEG):
     """Abre un servidor TCP en 127.0.0.1:PUERTO_DESPERTAR durante `segundos`.
 
     Si recibe el texto 'despertar', responde 'VIERNES-OK' y devuelve True; de lo contrario devuelve False.
+    Si el usuario responde 'Y' a la pregunta por teclado, activa MODO_TEXTO y devuelve 'CAMBIO_A_TEXTO'.
     """
+    global MODO_TEXTO
     log_evento("modo dormido")
     cara.estado("reposo")
     print(f"Modo dormido por {segundos} s. Esperando señal de despertar en 127.0.0.1:{PUERTO_DESPERTAR}...")
+    
+    es_tty = sys.stdin.isatty()
+    pregunta_mostrada = False
+    ignorar_teclado = False
+
     try:
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind(("127.0.0.1", PUERTO_DESPERTAR))
         server.listen(1)
+        server.setblocking(False)
     except Exception as e:
         print(f"[Aviso] no pude dormir: {e}")
         return False
 
+    if es_tty:
+        print("¿Cambiar a comandos por escrito? (Y/N): ", end="", flush=True)
+        pregunta_mostrada = True
+
     inicio = time.time()
     despertado = False
+    cambio_texto = False
+
     try:
         while True:
             tiempo_restante = segundos - (time.time() - inicio)
             if tiempo_restante <= 0:
                 break
-            server.settimeout(tiempo_restante)
-            try:
-                conn, _ = server.accept()
-            except socket.timeout:
-                break
-            except Exception:
+
+            entradas = [server]
+            if es_tty and not ignorar_teclado:
+                entradas.append(sys.stdin)
+
+            rlist, _, _ = select.select(entradas, [], [], tiempo_restante)
+            if not rlist:
                 break
 
-            try:
-                conn.settimeout(2.0)
-                datos = conn.recv(1024).decode("utf-8", "ignore").strip()
-                log_evento(f"conexión recibida: {datos}")
-                if "despertar" in datos.lower():
-                    try:
-                        conn.sendall(b"VIERNES-OK\n")
-                    except Exception:
-                        pass
-                    despertado = True
-                    break
-            except Exception:
-                pass
-            finally:
+            if sys.stdin in rlist:
+                linea = sys.stdin.readline()
+                if not linea:
+                    ignorar_teclado = True
+                else:
+                    ans = normalizar(linea.strip())
+                    if ans in {"y", "yes", "s", "si", "si"}:
+                        cambio_texto = True
+                        break
+                    elif ans in {"n", "no", "nel"}:
+                        ignorar_teclado = True
+                    else:
+                        print("¿Cambiar a comandos por escrito? (Y/N): ", end="", flush=True)
+
+            if server in rlist:
                 try:
-                    conn.close()
+                    conn, _ = server.accept()
+                except OSError:
+                    continue
+                try:
+                    conn.settimeout(2.0)
+                    datos = conn.recv(1024).decode("utf-8", "ignore").strip()
+                    log_evento(f"conexión recibida: {datos}")
+                    if "despertar" in datos.lower():
+                        try:
+                            conn.sendall(b"VIERNES-OK\n")
+                        except Exception:
+                            pass
+                        despertado = True
+                        break
                 except Exception:
                     pass
+                finally:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
     except Exception as e:
         print(f"[Aviso] Error en esperas del servidor TCP: {e}")
     finally:
+        if pregunta_mostrada and not cambio_texto:
+            print()
         try:
             server.close()
         except Exception:
             pass
 
+    if cambio_texto:
+        log_evento("cambio a texto por teclado durante reposo")
+        MODO_TEXTO = True
+        return "CAMBIO_A_TEXTO"
     if despertado:
         log_evento("despertado")
     else:
@@ -759,7 +815,11 @@ def escuchar():
             exito = primera_linea.startswith("OK") or "Ya hay una ventana abierta" in primera_linea
             if exito:
                 log_evento(f"la app respondió: {primera_linea}")
-                if esperar_despertar():
+                res_despertar = esperar_despertar()
+                if res_despertar == "CAMBIO_A_TEXTO":
+                    cambiar_modo(a_texto=True)
+                    return input("Tú: ").strip() or None
+                elif res_despertar:
                     hablar("De vuelta, jefe.")
                     return None
             else:
@@ -867,6 +927,211 @@ def llamar_gemini(api_key, historial, modelo):
             return json.load(respuesta)
     except urllib.error.HTTPError as e:
         try:
+            err_dict = json.load(e).get("error", {})
+            if isinstance(err_dict, dict):
+                detalle = err_dict.get("message", "")
+                meta = err_dict.get("metadata", {})
+                if isinstance(meta, dict):
+                    raw = meta.get("raw")
+                    provider = meta.get("provider_name")
+                    if raw:
+                        detalle += f" | raw: {str(raw)[:200]}"
+                    if provider:
+                        detalle += f" | provider: {str(provider)[:200]}"
+            else:
+                detalle = str(err_dict)
+        except Exception:
+            detalle = ""
+        raise ErrorGemini(e.code, detalle or str(e)) from None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+        raise ErrorGemini(None, str(e)) from None
+
+
+def _normalizar_esquema_openai(esquema):
+    if not isinstance(esquema, dict):
+        return esquema
+    nuevo = {}
+    for k, v in esquema.items():
+        if k == "type" and isinstance(v, str):
+            nuevo[k] = v.lower()
+        elif isinstance(v, dict):
+            nuevo[k] = _normalizar_esquema_openai(v)
+        elif isinstance(v, list):
+            nuevo[k] = [_normalizar_esquema_openai(item) if isinstance(item, dict) else item for item in v]
+        else:
+            nuevo[k] = v
+    return nuevo
+
+
+def llamar_openai(historial, modelo_nombre):
+    endpoint = OPENAI_URL.rstrip("/")
+    if not endpoint.endswith("/chat/completions"):
+        endpoint += "/chat/completions"
+
+    prompt_sistema = cargar_prompt()
+    mensajes = [{"role": "system", "content": prompt_sistema}]
+
+    # Convertir herramientas de Gemini a formato OpenAI
+    tools_openai = []
+    for decl in HERRAMIENTA.get("function_declarations", []):
+        func_dict = {
+            "name": decl["name"],
+            "description": decl.get("description", ""),
+        }
+        if "parameters" in decl:
+            func_dict["parameters"] = _normalizar_esquema_openai(decl["parameters"])
+        tools_openai.append({"type": "function", "function": func_dict})
+
+    call_counter = 0
+    pendientes_ids = []  # dicts de la forma {"name": str, "id": str}
+
+    for h in historial:
+        rol = h.get("role")
+        parts = h.get("parts", [])
+
+        if rol == "user":
+            user_text_parts = []
+            func_responses = []
+            for p in parts:
+                if "text" in p:
+                    user_text_parts.append(p["text"])
+                elif "functionResponse" in p:
+                    func_responses.append(p["functionResponse"])
+
+            if user_text_parts:
+                mensajes.append({"role": "user", "content": "\n".join(user_text_parts)})
+
+            for fres in func_responses:
+                name = fres.get("name")
+                call_id = fres.get("id")
+                if not call_id:
+                    idx_match = None
+                    for idx, item in enumerate(pendientes_ids):
+                        if item["name"] == name:
+                            idx_match = idx
+                            break
+                    if idx_match is not None:
+                        call_id = pendientes_ids.pop(idx_match)["id"]
+                    elif pendientes_ids:
+                        call_id = pendientes_ids.pop(0)["id"]
+                    else:
+                        call_counter += 1
+                        call_id = f"call_{call_counter}"
+
+                resp_payload = fres.get("response", {})
+                content_str = json.dumps(resp_payload, ensure_ascii=False) if isinstance(resp_payload, (dict, list)) else str(resp_payload)
+                mensajes.append({
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "content": content_str,
+                })
+
+        elif rol == "model":
+            text_parts = []
+            func_calls = []
+            for p in parts:
+                if "text" in p and not p.get("thought"):
+                    text_parts.append(p["text"])
+                if "functionCall" in p:
+                    func_calls.append(p["functionCall"])
+
+            msg_assistant = {"role": "assistant"}
+            if text_parts:
+                msg_assistant["content"] = "\n".join(text_parts)
+
+            if func_calls:
+                tool_calls = []
+                for fc in func_calls:
+                    fc_name = fc.get("name", "")
+                    call_id = fc.get("id")
+                    if not call_id:
+                        call_counter += 1
+                        call_id = f"call_{call_counter}"
+                    pendientes_ids.append({"name": fc_name, "id": call_id})
+                    tool_calls.append({
+                        "id": call_id,
+                        "type": "function",
+                        "function": {
+                            "name": fc_name,
+                            "arguments": json.dumps(fc.get("args") or {}, ensure_ascii=False),
+                        },
+                    })
+                msg_assistant["tool_calls"] = tool_calls
+                if "content" not in msg_assistant:
+                    msg_assistant["content"] = ""
+
+            if "content" in msg_assistant or "tool_calls" in msg_assistant:
+                mensajes.append(msg_assistant)
+
+    cuerpo = {
+        "model": modelo_nombre,
+        "messages": mensajes,
+    }
+    if tools_openai:
+        cuerpo["tools"] = tools_openai
+
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {OPENAI_KEY}",
+        "User-Agent": "Viernes/1.0",
+    }
+
+    peticion = urllib.request.Request(
+        endpoint,
+        data=json.dumps(cuerpo).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(peticion, timeout=60) as respuesta:
+            res_json = json.load(respuesta)
+            if "error" in res_json:
+                err_obj = res_json.get("error")
+                msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
+                codigo = err_obj.get("code") if isinstance(err_obj, dict) else None
+                raise ErrorGemini(codigo, msg or "Error devuelto por OpenAI API")
+            choices = res_json.get("choices")
+            if not choices or not isinstance(choices, list):
+                raise ErrorGemini(None, "La respuesta no contiene 'choices'")
+            eleccion = choices[0].get("message", {})
+            contenido_txt = eleccion.get("content", "") or ""
+            tool_calls = eleccion.get("tool_calls") or []
+
+            if not contenido_txt.strip() and not tool_calls:
+                raise ErrorGemini(None, "La respuesta del modelo vino vacía")
+
+            parts_res = []
+            if contenido_txt:
+                parts_res.append({"text": contenido_txt})
+
+            for tc in tool_calls:
+                func_data = tc.get("function", {})
+                raw_args = func_data.get("arguments", "{}")
+                try:
+                    args_obj = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+                except Exception:
+                    args_obj = {}
+
+                fc_part = {
+                    "functionCall": {
+                        "name": func_data.get("name", ""),
+                        "args": args_obj,
+                    }
+                }
+                parts_res.append(fc_part)
+
+            return {
+                "candidates": [
+                    {
+                        "content": {
+                            "role": "model",
+                            "parts": parts_res,
+                        }
+                    }
+                ]
+            }
+    except urllib.error.HTTPError as e:
+        try:
             detalle = json.load(e).get("error", {}).get("message", "")
         except Exception:
             detalle = ""
@@ -927,7 +1192,10 @@ def consultar_con_respaldo(api_key, historial):
         if ULTIMO_MODELO is not None and modelo != ULTIMO_MODELO:
             neutralizar_firmas(historial)
         try:
-            respuesta = llamar_gemini(api_key, historial, modelo)
+            if modelo.startswith("openai:"):
+                respuesta = llamar_openai(historial, modelo.split(":", 1)[1])
+            else:
+                respuesta = llamar_gemini(api_key, historial, modelo)
         except ErrorGemini as e:
             if e.codigo not in PAUSA_POR_CODIGO:
                 raise  # clave inválida, petición mala, sin internet...: otro modelo no ayuda
