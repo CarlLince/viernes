@@ -30,16 +30,23 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import archivos
+import modelos
+
 PUERTO = int(os.getenv("VIERNES_CHAT_PUERTO", "47640"))
 DIR_DATOS = os.path.expanduser("~/.viernes")
 DIR_CHATS = os.path.join(DIR_DATOS, "chats")
 RUTA_CLAVE = os.path.join(DIR_DATOS, "chat_token")
 RUTA_VOZ = os.path.join(DIR_DATOS, "chat_voz")
+RUTA_MODELO = os.path.join(DIR_DATOS, "chat_modelo")
 RUTA_VINCULO = os.path.join(DIR_DATOS, "pantalla_token")  # lo crea la app al vincularse con Termux
 RUTA_PAGINA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat.html")
 MAX_MENSAJE = 20000  # caracteres por mensaje
 MAX_CUERPO = 200000  # bytes por petición
 MAX_VOZ = 500  # caracteres que se leen en voz alta de una respuesta larga
+MAX_ARCHIVOS = 6  # por mensaje
+ESPERA_PERMISO = 120  # segundos para tocar Permitir; si nadie contesta, no se ejecuta
+SALUDO = "Viernes en línea. ¿Qué necesitas, jefe?"
 ESPERA_TURNO = 240  # segundos que una orden de la notificación o de la voz espera a la anterior
 _ID = re.compile(r"[0-9a-f]{16}")
 
@@ -164,11 +171,16 @@ class Motor:
         self.voz = self._leer_voz()
         self.sesion = False  # conversación por voz en marcha
         self.escuchando = self.hablando = False
+        self.permiso = None  # comando que espera un Permitir o Rechazar
+        self.decision = None
         self.nota = ""  # aviso pasajero para la notificación
         self.app_vista = 0.0  # última vez que se conectó la app
         self.por_decir = queue.Queue()
         viernes.SALIDA = self._salida
         viernes.CONFIRMAR = self._confirmar
+        viernes.ENVIAR = self._enviar_archivo
+        viernes.elegir_modelo(self._leer_modelo())
+        archivos.limpiar({a for c in recientes for a in self._archivos_de(cargar(c["id"]))})
         threading.Thread(target=self._hablar_en_orden, daemon=True).start()
 
     def _poner(self, **valores):
@@ -177,7 +189,12 @@ class Motor:
             for nombre, valor in valores.items():
                 setattr(self, nombre, valor)
             self.version += 1
+            self.viernes.cara.estado(self._fase())
             self.cambio.notify_all()
+
+    def _fase(self):
+        return ("escuchando" if self.escuchando else "hablando" if self.hablando
+                else "pensando" if self.activo is not None else "reposo")
 
     def estado(self, version=None, espera=0.0):
         """Lo que necesita la notificación. Con `version`, espera a que haya algo distinto."""
@@ -185,14 +202,57 @@ class Motor:
             if version == self.version and espera > 0:
                 self.cambio.wait_for(lambda: self.version != version, espera)
             chat = self.leer(self.ultimo) or {"id": "", "titulo": "", "mensajes": []}
-            fase = ("escuchando" if self.escuchando else "hablando" if self.hablando
-                    else "pensando" if self.activo is not None else "reposo")
             return {
-                "version": self.version, "fase": fase, "sesion": self.sesion, "voz": self.voz, "nota": self.nota,
+                "version": self.version, "fase": self._fase(), "permiso": self.permiso, "sesion": self.sesion, "voz": self.voz, "nota": self.nota,
                 "ocupado": self.activo is not None, "app": time.time() - self.app_vista < 40,
                 "id": chat["id"], "titulo": chat["titulo"],
                 "mensajes": [{**m, "texto": m["texto"][:1000]} for m in chat["mensajes"][-6:]],
             }
+
+    # ---- modelo
+    def _modelos_posibles(self):
+        v = self.viernes
+        return modelos.catalogo(v.MODELOS, v.OPENROUTER_URL if v.OPENROUTER_KEY else None)
+
+    def _leer_modelo(self):
+        try:
+            with open(RUTA_MODELO, encoding="utf-8") as f:
+                elegido = f.read().strip()
+        except OSError:
+            return ""
+        v = self.viernes  # si ya no hay clave de ese proveedor, automático
+        return elegido if elegido in v.MODELOS or (elegido.startswith("openrouter:") and v.OPENROUTER_KEY) else ""
+
+    def lista_modelos(self):
+        return {"elegido": self.viernes.MODELO_ELEGIDO, "modelos": self._modelos_posibles()}
+
+    def poner_modelo(self, modelo):
+        if modelo not in {m["id"] for m in self._modelos_posibles()}:
+            return False
+        self.viernes.elegir_modelo(modelo)
+        try:
+            _escribir_privado(RUTA_MODELO, modelo)
+        except OSError as e:
+            self.viernes.log_evento(f"no pude recordar el modelo del chat: {e}")
+        self._poner()
+        return True
+
+    # ---- archivos
+    @staticmethod
+    def _archivos_de(chat):
+        return [a["id"] for m in (chat or {}).get("mensajes", []) for a in m.get("archivos", [])]
+
+    def _enviar_archivo(self, ruta, texto):
+        """Herramienta enviar_archivo del agente."""
+        camino = os.path.expanduser(ruta)
+        if not os.path.isfile(camino):
+            return {"error": f"No existe el archivo {ruta}. Comprueba la ruta completa con ls."}
+        try:
+            dato = archivos.adoptar(camino)
+        except (OSError, ValueError) as e:
+            return {"error": f"No pude mostrarlo: {e}"}
+        self._agregar("viernes", texto or f"Aquí tienes {dato['nombre']}.", archivos=[dato])
+        return {"resultado": "El usuario ya lo ve en el chat. No repitas la ruta."}
 
     # ---- voz
     @staticmethod
@@ -226,14 +286,30 @@ class Motor:
                 self._poner(hablando=False)
                 self.por_decir.task_done()
 
-    def despertar(self):
-        """Empieza a escuchar órdenes por voz. False si ya lo estaba haciendo."""
+    def despertar(self, saludo=False):
+        """Empieza a escuchar órdenes por voz. False si ya lo estaba haciendo.
+
+        Con `saludo` es el arranque normal de Viernes: voz encendida y conversación nueva.
+        """
         with self.candado:
             if self.sesion:
                 return False
-            self._poner(sesion=True, nota="")
-        threading.Thread(target=self._conversar, daemon=True).start()
+            self._poner(sesion=True, nota="", **({"voz": True, "ultimo": ""} if saludo else {}))
+        threading.Thread(target=self._saludar if saludo else self._conversar, daemon=True).start()
         return True
+
+    def _saludar(self):
+        self.por_decir.put(SALUDO)
+        self.por_decir.join()
+        # La app tarda unos segundos en abrir el micrófono la primera vez.
+        limite = time.time() + (12 if clave_app() else 0)
+        while time.time() < limite:
+            try:
+                socket.create_connection(("127.0.0.1", self.viernes.vad.PUERTO_APP), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.5)
+        self._conversar()
 
     def _conversar(self):
         """Oye una orden, la responde y vuelve a oír, hasta que nadie diga nada."""
@@ -298,10 +374,10 @@ class Motor:
 
     # ---- mensajes
 
-    def _agregar(self, rol, texto):
+    def _agregar(self, rol, texto, **extra):
         with self.candado:
             ahora = time.time()
-            self.activo["mensajes"].append({"rol": rol, "texto": texto, "hora": ahora})
+            self.activo["mensajes"].append({"rol": rol, "texto": texto, "hora": ahora, **extra})
             self.activo["actualizado"] = ahora
             guardar(self.activo)
             self._poner(nota="")
@@ -312,12 +388,27 @@ class Motor:
             self.por_decir.put(texto)
 
     def _confirmar(self, comando, explicacion):
-        self._agregar(
-            "aviso",
-            f"No ejecuté `{comando}` porque necesita tu permiso y el chat todavía no puede pedírtelo. "
-            "Si lo quieres hacer, usa `viernes --texto --mudo` en Termux.",
-        )
-        return False
+        """Espera a que toquen Permitir o Rechazar, en el chat o en la notificación. Sin respuesta, no se ejecuta."""
+        with self.candado:
+            self._poner(decision=None, permiso={
+                "id": secrets.token_hex(8), "comando": comando, "explicacion": explicacion,
+            })
+            if self.voz:
+                self.por_decir.put("Necesito tu permiso, jefe. Tócalo en el chat o en la notificación.")
+            self.cambio.wait_for(lambda: self.decision is not None, ESPERA_PERMISO)
+            decision = self.decision
+            self._poner(permiso=None, decision=None)
+        que = {True: "Permitiste", False: "Rechazaste", None: "Nadie contestó, así que no ejecuté"}[decision]
+        self._agregar("aviso", f"{que} `{comando}`")
+        return decision is True
+
+    def decidir(self, id_permiso, permitir):
+        """False si ese permiso ya no está esperando."""
+        with self.candado:
+            if not self.permiso or self.permiso["id"] != id_permiso or self.decision is not None:
+                return False
+            self._poner(decision=permitir)
+            return True
 
     def ocupado(self, id_chat=None):
         with self.candado:
@@ -332,6 +423,8 @@ class Motor:
             if self.ocupado(id_chat):
                 return False
             if _ID.fullmatch(id_chat):
+                for id_archivo in self._archivos_de(cargar(id_chat)):
+                    archivos.borrar(id_archivo)
                 try:
                     os.remove(_ruta(id_chat))
                 except FileNotFoundError:
@@ -341,8 +434,11 @@ class Motor:
                     self._poner(ultimo=recientes[0]["id"] if recientes else "")
             return True
 
-    def enviar(self, id_chat, texto, hablado=False, espera=0.0):
+    def enviar(self, id_chat, texto, hablado=False, espera=0.0, ids_archivos=()):
         """Empieza a responder en segundo plano. Devuelve (código HTTP, datos)."""
+        adjuntos = [archivos.info(i) for i in ids_archivos]
+        if None in adjuntos:
+            return 400, {"error": "Uno de los archivos ya no está. Vuelve a adjuntarlo."}
         with self.candado:
             if not self.cambio.wait_for(lambda: self.activo is None, espera):
                 return 409, {"error": "Viernes todavía está con la orden anterior."}
@@ -351,7 +447,7 @@ class Motor:
                 if chat is None:
                     return 404, {"error": "Esa conversación ya no existe."}
             else:
-                titulo = " ".join(texto.split())
+                titulo = " ".join(texto.split()) or adjuntos[0]["nombre"]
                 chat = {
                     "id": secrets.token_hex(8),
                     "titulo": titulo[:59] + "…" if len(titulo) > 60 else titulo,
@@ -360,15 +456,15 @@ class Motor:
                 }
             self.activo = chat
             try:
-                self._agregar("usuario", texto)
+                self._agregar("usuario", texto, **({"archivos": adjuntos} if adjuntos else {}))
             except OSError as e:
                 self._poner(activo=None)
                 return 500, {"error": f"No pude guardar el mensaje: {e.strerror}"}
             self._poner(ultimo=chat["id"])
-        threading.Thread(target=self._responder, args=(chat, texto, hablado), daemon=True).start()
+        threading.Thread(target=self._responder, args=(chat, texto, hablado, adjuntos), daemon=True).start()
         return 202, {"id": chat["id"], "titulo": chat["titulo"]}
 
-    def _responder(self, chat, texto, hablado):
+    def _responder(self, chat, texto, hablado, adjuntos):
         v = self.viernes
         v.HABLADO = hablado and self.voz  # si se va a oír, contesta corto
         historial = chat["historial"]
@@ -376,7 +472,8 @@ class Motor:
         try:
             v.neutralizar_firmas(historial)  # pudo contestar otro modelo la última vez
             v.recortar_historial(historial)
-            v.procesar_orden(self.api_key, historial, texto)
+            detalle, partes = archivos.para_modelo(adjuntos, v.redactar)
+            v.procesar_orden(self.api_key, historial, (texto or "Te mando esto.") + detalle, partes)
         except Exception as e:
             v.log_evento(f"error en el chat: {e!r}")
             del historial[:]
@@ -405,10 +502,12 @@ class Motor:
         for m in chat["mensajes"][:hasta]:
             rol = {"usuario": "user", "viernes": "model"}.get(m["rol"])
             if rol and (salida or rol == "user"):
+                rutas = [archivos.ruta(a["id"]) for a in m.get("archivos", [])]
+                texto = "\n".join([m["texto"]] + [f"[Archivo: {r}]" for r in rutas if r])
                 if salida and salida[-1]["role"] == rol:
-                    salida[-1]["parts"].append({"text": m["texto"]})
+                    salida[-1]["parts"].append({"text": texto})
                 else:
-                    salida.append({"role": rol, "parts": [{"text": m["texto"]}]})
+                    salida.append({"role": rol, "parts": [{"text": texto}]})
         return salida
 
 
@@ -430,6 +529,55 @@ class _Manejador(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def _mandar_archivo(self, id_archivo):
+        camino = archivos.ruta(id_archivo)
+        if not camino:
+            self._responder(404, {"error": "Ese archivo ya no existe."})
+            return
+        tipo = archivos.tipo_de(camino)
+        with open(camino, "rb") as f:
+            self.send_response(200)
+            # Solo las fotos conservan su tipo: nada de lo que entra al chat se abre como página.
+            self.send_header("Content-Type", tipo if tipo in archivos.VISIBLES else "application/octet-stream")
+            self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
+            self.send_header("Cache-Control", "private, max-age=86400")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            shutil.copyfileobj(f, self.wfile)
+
+    def _recibir_archivo(self, consulta):
+        try:
+            largo = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            largo = 0
+        if not 0 < largo <= archivos.MAX_SUBIDA:
+            self.close_connection = True
+            self._responder(413, {"error": f"El archivo está vacío o pasa de {archivos.MAX_SUBIDA // 1048576} MB."})
+            return
+        try:
+            dato = archivos.recibir(self.rfile, largo, parse_qs(consulta).get("nombre", [""])[0])
+        except OSError as e:
+            self.close_connection = True
+            self._responder(500, {"error": f"No pude guardar el archivo: {e.strerror or e}"})
+            return
+        self._responder(200, dato)
+
+    def _usar_archivo(self, id_archivo, accion):
+        """Botones Abrir y Guardar de un archivo del chat."""
+        try:
+            if accion == "guardar":
+                self._responder(200, {"mensaje": f"Guardado en Descargas: {archivos.a_descargas(id_archivo)}"})
+                return
+            camino = archivos.ruta(id_archivo)
+            if not camino:
+                raise ValueError("Ese archivo ya no existe.")
+            subprocess.Popen(["termux-open", camino], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._responder(200, {"mensaje": ""})
+        except ValueError as e:
+            self._responder(409, {"error": str(e)})
+        except OSError as e:
+            self._responder(500, {"error": f"No pude hacerlo: {e.strerror or e}"})
+
     def _responder(self, codigo, datos, tipo="application/json; charset=utf-8"):
         cuerpo = datos if isinstance(datos, bytes) else json.dumps(datos, ensure_ascii=False).encode("utf-8")
         self.send_response(codigo)
@@ -441,7 +589,7 @@ class _Manejador(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-            "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            "connect-src 'self'; img-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         )
         self.end_headers()
         self.wfile.write(cuerpo)
@@ -486,6 +634,10 @@ class _Manejador(BaseHTTPRequestHandler):
             except ValueError:
                 version, espera = -1, 0.0
             self._responder(200, motor.estado(version, espera))
+        elif url.path == "/api/modelos":
+            self._responder(200, motor.lista_modelos())
+        elif url.path.startswith("/api/archivos/"):
+            self._mandar_archivo(url.path.rsplit("/", 1)[1])
         elif url.path == "/api/chats":
             self._responder(200, {"chats": listar(), "ocupado": motor.ocupado()})
         elif url.path.startswith("/api/chats/"):
@@ -507,7 +659,16 @@ class _Manejador(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._autorizado():
             return
-        if self.path not in ("/api/mensajes", "/api/voz", "/api/cerrar"):
+        motor = self.server.motor
+        url = urlparse(self.path)
+        if url.path == "/api/archivos":
+            self._recibir_archivo(url.query)
+            return
+        accion = re.fullmatch(r"/api/archivos/([0-9a-f]{16})/(abrir|guardar)", url.path)
+        if accion:
+            self._usar_archivo(*accion.groups())
+            return
+        if self.path not in ("/api/mensajes", "/api/voz", "/api/cerrar", "/api/modelo", "/api/permiso"):
             self._responder(404, {"error": "No existe"})
             return
         try:
@@ -518,15 +679,33 @@ class _Manejador(BaseHTTPRequestHandler):
             if self.path == "/api/voz":
                 if not isinstance(datos["activa"], bool):
                     raise ValueError
-                self.server.motor.poner_voz(datos["activa"])
+                motor.poner_voz(datos["activa"])
                 self._responder(200, {"voz": datos["activa"]})
+                return
+            if self.path == "/api/modelo":
+                if not isinstance(datos["id"], str):
+                    raise ValueError
+                if motor.poner_modelo(datos["id"]):
+                    self._responder(200, {"elegido": datos["id"]})
+                else:
+                    self._responder(404, {"error": "Ese modelo ya no está disponible."})
+                return
+            if self.path == "/api/permiso":
+                if not isinstance(datos["permitir"], bool):
+                    raise ValueError
+                if motor.decidir(datos["id"], datos["permitir"]):
+                    self._responder(200, {"ok": True})
+                else:
+                    self._responder(409, {"error": "Ese permiso ya no estaba esperando."})
                 return
             if self.path == "/api/cerrar":
                 self._responder(200, {"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             texto, id_chat = datos["texto"].strip(), datos.get("id") or ""
-            if not texto or not isinstance(id_chat, str):
+            ids = datos.get("archivos") or []
+            if (not isinstance(id_chat, str) or not isinstance(ids, list) or len(ids) > MAX_ARCHIVOS
+                    or not (texto or ids)):
                 raise ValueError
         except (ValueError, KeyError, TypeError, AttributeError):
             self.close_connection = True
@@ -536,12 +715,15 @@ class _Manejador(BaseHTTPRequestHandler):
             self._responder(400, {"error": f"El mensaje pasa de {MAX_MENSAJE} caracteres."})
             return
         espera = ESPERA_TURNO if datos.get("esperar") is True else 0
-        self._responder(*self.server.motor.enviar(id_chat, texto, espera=espera))
+        self._responder(*motor.enviar(id_chat, texto, espera=espera, ids_archivos=ids))
 
     def do_DELETE(self):
         if not self._autorizado():
             return
-        if not self.path.startswith("/api/chats/"):
+        if self.path.startswith("/api/archivos/"):  # quitar un adjunto antes de enviarlo
+            archivos.borrar(self.path.rsplit("/", 1)[1])
+            self._responder(200, {"ok": True})
+        elif not self.path.startswith("/api/chats/"):
             self._responder(404, {"error": "No existe"})
         elif self.server.motor.borrar(self.path.rsplit("/", 1)[1]):
             self._responder(200, {"ok": True})
@@ -573,7 +755,7 @@ def _abrir_url(url):
     subprocess.Popen(["termux-open-url", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def _abrir_pagina():
+def abrir_pagina():
     """Abre el chat en la app Viernes Escucha si está vinculada; si no contesta, en el navegador."""
     # La clave va detrás de #: el navegador no la envía por la red y la página la quita de la dirección.
     url = f"http://127.0.0.1:{PUERTO}/#clave={leer_clave()}"
@@ -592,15 +774,15 @@ def _abrir_pagina():
     print("Abriendo el chat en el navegador…")
 
 
-def iniciar(viernes, api_key, abrir=True):
-    """Levanta el chat y lo abre. Se queda corriendo hasta Ctrl+C o hasta que la app lo cierre."""
+def iniciar(viernes, api_key, abrir=True, saludar=False):
+    """Levanta el chat y lo abre; con `saludar`, también habla y escucha. Se queda corriendo hasta Ctrl+C o hasta que la app lo cierre."""
     try:
         servidor = crear_servidor(viernes, api_key)
     except OSError as e:
         if _consultar_estado():
             print("El chat ya estaba abierto.")
             if abrir:
-                _abrir_pagina()
+                abrir_pagina()
             return True
         print(f"No pude abrir el chat en el puerto {PUERTO}: {e}")
         return False
@@ -609,7 +791,9 @@ def iniciar(viernes, api_key, abrir=True):
     threading.Thread(target=servidor.motor.oir_despertar, args=(viernes.PUERTO_DESPERTAR,), daemon=True).start()
     print("Chat de Viernes listo. Deja Termux abierto; para cerrarlo pulsa Ctrl+C.")
     if abrir:
-        threading.Thread(target=_abrir_pagina, daemon=True).start()
+        threading.Thread(target=abrir_pagina, daemon=True).start()
+    if saludar:
+        servidor.motor.despertar(saludo=True)
     try:
         servidor.serve_forever()
     except KeyboardInterrupt:

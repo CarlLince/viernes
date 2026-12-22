@@ -97,33 +97,7 @@ cd "$HOME/viernes" && exec python viernes.py "$@"
 EOF
 chmod +x "$PREFIX/bin/viernes"
 
-# 7) Instrucciones de control de pantalla para el agente (se mezclan con tu notas.txt sin borrarlo)
-python3 - "$DIR" <<'PYNOTAS_INST'
-import os
-import re
-import sys
-
-d = sys.argv[1]
-plantilla = os.path.join(d, "notas_pantalla.txt")
-destino = os.path.join(d, "notas.txt")
-if not os.path.exists(plantilla):
-    print("(no hay notas_pantalla.txt; me salto las instrucciones de pantalla)")
-    sys.exit(0)
-with open(plantilla, encoding="utf-8") as f:
-    bloque = f.read().strip("\n") + "\n"
-texto = ""
-if os.path.exists(destino):
-    with open(destino, encoding="utf-8") as f:
-        texto = f.read()
-patron = re.compile(r"=== CONTROL DE PANTALLA ===.*?=== FIN CONTROL DE PANTALLA ===\n?", re.S)
-if patron.search(texto):
-    texto = patron.sub(lambda m: bloque, texto)
-else:
-    texto = texto.rstrip("\n") + ("\n\n" if texto.strip() else "") + bloque
-with open(destino, "w", encoding="utf-8") as f:
-    f.write(texto)
-print("Instrucciones de pantalla listas en notas.txt")
-PYNOTAS_INST
+# 7) (Las instrucciones de pantalla ya no se copian: Viernes las lee de notas_pantalla.txt)
 
 # 8) Permite que Viernes Escucha lance a Viernes desde fuera de Termux
 mkdir -p "$HOME/.termux" "$HOME/.viernes"
@@ -142,7 +116,7 @@ fi
 # 10) Revisión rápida del código y de las reglas de seguridad
 echo
 echo "== Revisando Viernes =="
-( cd "$DIR" && python -m py_compile viernes.py cara.py notas.py vad.py seguridad.py pantalla.py chat.py ) \
+( cd "$DIR" && python -m py_compile viernes.py cara.py notas.py vad.py seguridad.py pantalla.py chat.py modelos.py archivos.py ) \
   && echo "Código sin errores de sintaxis" || echo "AVISO: algún archivo de Viernes tiene errores de sintaxis (mira el mensaje de arriba)."
 ( cd "$DIR" && python seguridad.py | tail -n 1 ) || echo "AVISO: la autoprueba de seguridad.py falló."
 
@@ -187,8 +161,9 @@ fi
 
 cat <<'FIN'
 
-Listo. Para usar Viernes en la terminal escribe:  viernes
-Para chatear por escrito:                         viernes --chat
+Listo. Para abrir el chat y hablar con Viernes:  viernes
+Para abrir el chat en silencio:                  viernes --chat
+Para usarlo solo por voz dentro de Termux:       viernes --terminal
 
 Falta, a mano (5 minutos):
  1) Ajustes > Apps > Termux:API > Permisos > Micrófono.

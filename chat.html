@@ -66,17 +66,69 @@ pre code{background:none;padding:0;white-space:pre;overflow-wrap:normal}
 
 #error{flex:none;color:var(--error);font-size:14px;padding:0 16px 8px;max-width:752px;width:100%;margin:0 auto}
 form{flex:none;border-top:1px solid var(--linea);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
-.caja{max-width:720px;margin:0 auto;display:flex;align-items:flex-end;gap:8px}
+.caja{
+  max-width:720px;margin:0 auto;background:var(--capa);border:1px solid var(--linea);border-radius:22px;
+  padding:4px 6px 6px;
+}
+.caja:focus-within{border-color:var(--acento)}
 textarea{
-  flex:1;min-width:0;resize:none;font:inherit;color:inherit;background:var(--capa);
-  border:1px solid var(--linea);border-radius:22px;padding:10px 16px;max-height:40dvh;
+  display:block;width:100%;resize:none;font:inherit;color:inherit;background:none;border:0;padding:8px 10px;max-height:36dvh;
 }
 textarea::placeholder{color:var(--suave)}
-textarea:focus{outline:none;border-color:var(--acento)}
-#enviar{width:46px;height:46px;flex:none;border-radius:50%;background:var(--acento);color:#00131f;display:grid;place-items:center}
+textarea:focus{outline:none}
+.barra{display:flex;align-items:center;gap:2px}
+.barra .icono{width:44px;height:44px;flex:none;display:grid;place-items:center;color:var(--suave)}
+.barra .icono svg{width:22px;height:22px}
+#modelo{
+  min-width:0;height:36px;margin:0 auto 0 4px;padding:0 12px;border-radius:18px;background:var(--capa2);
+  color:var(--texto);font-size:14px;display:flex;align-items:center;gap:6px;
+}
+#modelo span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#modelo svg{width:14px;height:14px;flex:none;color:var(--suave)}
+#adjuntos{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:6px 6px 2px}
+.adjunto{
+  flex:none;display:flex;align-items:center;gap:8px;max-width:220px;height:48px;padding-left:6px;
+  background:var(--capa2);border-radius:12px;font-size:14px;
+}
+.adjunto img{width:36px;height:36px;object-fit:cover;border-radius:8px}
+.adjunto span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adjunto.subiendo span{color:var(--suave)}
+.adjunto button{width:44px;height:44px;flex:none;display:grid;place-items:center;color:var(--suave)}
+.adjunto button svg{width:16px;height:16px}
+
+.archivos{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.archivo{max-width:340px;background:var(--capa);border:1px solid var(--linea);border-radius:14px;overflow:hidden}
+.archivo img{display:block;width:100%;max-height:360px;object-fit:contain;background:#000}
+.archivo .nombre{padding:8px 12px 0;font-size:14px;overflow-wrap:anywhere}
+.archivo .nombre small{color:var(--suave);font-size:inherit}
+.archivo .acciones{display:flex}
+.archivo .acciones button{flex:1;min-height:44px;color:var(--acento);font-size:14px}
+.usuario .archivo{background:var(--fondo);min-width:180px}
+
+#permiso{flex:none;width:100%;max-width:744px;margin:0 auto;padding:0 12px 10px}
+.tarjeta{border:1px solid var(--espera);border-radius:16px;background:var(--capa);padding:12px 14px}
+.tarjeta p{margin:0 0 8px}
+.tarjeta pre{max-height:24dvh;overflow:auto;margin:0 0 10px}
+.tarjeta pre code{white-space:pre-wrap;overflow-wrap:anywhere}
+.tarjeta div{display:flex;gap:8px}
+.tarjeta button{flex:1;min-height:46px;border-radius:12px;font-weight:600;background:var(--capa2)}
+#permitir{background:var(--espera);color:#231400}
+#enviar{width:44px;height:44px;flex:none;border-radius:50%;background:var(--acento);color:#00131f;display:grid;place-items:center}
 #enviar svg{width:22px;height:22px}
 #enviar:disabled{background:var(--capa2);color:var(--suave);cursor:default}
 
+#modelos{
+  margin:auto auto 0;width:100%;max-width:560px;height:auto;max-height:80dvh;border:1px solid var(--linea);border-bottom:0;
+  border-radius:20px 20px 0 0;padding:16px 10px calc(12px + env(safe-area-inset-bottom));
+}
+#modelos h2{margin:0 8px;font-size:18px}
+#opciones{overflow-y:auto;min-height:0}
+#opciones h3{margin:14px 8px 4px;font-size:14px;font-weight:600;color:var(--suave)}
+#opciones button{display:block;width:100%;text-align:left;padding:10px 12px;border-radius:12px}
+#opciones button[aria-checked=true]{background:var(--capa2);box-shadow:inset 0 0 0 1px var(--acento)}
+#opciones b{display:block;font-weight:600}
+#opciones small{display:block;font-size:14px;line-height:1.4;color:var(--suave)}
+#opciones p{margin:8px;color:var(--suave)}
 dialog{
   margin:0;height:100dvh;max-height:none;width:min(320px,86vw);border:0;border-right:1px solid var(--linea);
   background:var(--capa);color:inherit;padding:calc(12px + env(safe-area-inset-top)) 10px 12px;
@@ -109,16 +161,36 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 </main>
 
 <div id="error" role="alert" hidden></div>
+<div id="permiso" role="alertdialog" aria-label="Permiso" hidden>
+  <div class="tarjeta">
+    <p id="porque"></p>
+    <pre><code id="comando"></code></pre>
+    <div><button id="rechazar" type="button">Rechazar</button><button id="permitir" type="button">Permitir</button></div>
+  </div>
+</div>
 <form id="forma">
   <div class="caja">
+    <div id="adjuntos" hidden></div>
     <textarea id="texto" rows="1" maxlength="20000" placeholder="Escribe a Viernes" aria-label="Mensaje"></textarea>
+    <div class="barra">
+    <button id="foto" class="icono" type="button" aria-label="Adjuntar fotos" title="Adjuntar fotos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 3.5 3 3-2.5 5 4"/></svg></button>
+    <button id="documento" class="icono" type="button" aria-label="Adjuntar documentos" title="Adjuntar documentos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 11.5l-7.6 7.6a4.6 4.6 0 0 1-6.5-6.5l8-8a3.1 3.1 0 0 1 4.4 4.4l-8 8a1.6 1.6 0 0 1-2.2-2.2l7.2-7.2"/></svg></button>
+    <button id="modelo" type="button" aria-haspopup="dialog"><span id="cual">Automático</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
     <button id="enviar" type="submit" aria-label="Enviar" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+    </div>
   </div>
+  <input id="elegirFoto" type="file" accept="image/*" multiple hidden>
+  <input id="elegirDocumento" type="file" multiple hidden>
 </form>
 
 <dialog id="cajon" aria-label="Conversaciones">
   <button id="nuevo2" type="button">Conversación nueva</button>
   <ul id="lista"></ul>
+</dialog>
+
+<dialog id="modelos" aria-labelledby="tituloModelos">
+  <h2 id="tituloModelos">Modelo</h2>
+  <div id="opciones" role="radiogroup" aria-labelledby="tituloModelos"></div>
 </dialog>
 
 <script>
@@ -144,6 +216,9 @@ let reloj = null;
 let escuchando = false; // Viernes está oyendo una orden por voz
 let version = -1;       // último estado recibido
 let siguiendo = false;
+let adjuntos = [];      // archivos elegidos: {id, nombre, tipo, url, nodo}; sin id mientras suben
+let permiso = '';       // permiso que se está mostrando
+const MAX_ADJUNTOS = 6, MAX_MB = 50;
 
 async function api(metodo, ruta, cuerpo){
   let r;
@@ -209,10 +284,48 @@ function conFormato(destino, texto){
     }
   }
 }
+function boton(texto, accion){
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = texto; b.onclick = accion; return b;
+}
+function tamano(n){ return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+const verEnPagina = tipo => /^image\/(jpeg|png|webp|gif)$/.test(tipo);
+async function usarArchivo(a, accion, b){
+  try {
+    const r = await api('POST', `/archivos/${a.id}/${accion}`, {});
+    error('');
+    if (r.mensaje) { b.textContent = 'Guardado'; b.title = r.mensaje; setTimeout(() => { b.textContent = 'Guardar'; }, 3000); }
+  } catch (e) { error(e.message); }
+}
+function tarjetaArchivo(a, deViernes){
+  const d = document.createElement('div'); d.className = 'archivo';
+  if (verEnPagina(a.tipo)) {
+    const img = document.createElement('img'); img.alt = a.nombre; d.append(img);
+    // La foto necesita la clave, así que se pide aparte y se muestra desde memoria.
+    fetch('/api/archivos/' + a.id, { headers: { 'X-Viernes-Clave': clave } })
+      .then(r => r.ok ? r.blob() : Promise.reject())
+      .then(b => {
+        const z = $('zona'), pegado = z.scrollHeight - z.scrollTop - z.clientHeight < 90;
+        img.onload = () => { if (pegado) abajo(); URL.revokeObjectURL(img.src); };
+        img.src = URL.createObjectURL(b);
+      })
+      .catch(() => img.remove());
+  }
+  const n = document.createElement('div'), t = document.createElement('small');
+  n.className = 'nombre'; t.textContent = ' ' + tamano(a.tam); n.append(a.nombre, t);
+  const acciones = document.createElement('div'); acciones.className = 'acciones';
+  acciones.append(boton('Abrir', e => usarArchivo(a, 'abrir', e.target)));
+  if (deViernes) acciones.append(boton('Guardar', e => usarArchivo(a, 'guardar', e.target)));
+  d.append(n, acciones);
+  return d;
+}
 function burbuja(m){
   const d = document.createElement('div');
   d.className = 'm ' + (['usuario', 'viernes'].includes(m.rol) ? m.rol : 'aviso');
   if (m.rol === 'usuario') d.textContent = m.texto; else conFormato(d, m.texto);
+  if (m.archivos?.length) {
+    const c = document.createElement('div'); c.className = 'archivos';
+    c.append(...m.archivos.map(a => tarjetaArchivo(a, m.rol === 'viernes'))); d.append(c);
+  }
   return d;
 }
 
@@ -229,7 +342,7 @@ function pintar(mensajes){
   }
   $('vacio').hidden = $('hilo').childElementCount > 0;
   document.body.classList.toggle('ocupado', ocupado);
-  $('enviar').disabled = ocupado || !clave || !$('texto').value.trim();
+  revisar();
   if (pegado) abajo();
 }
 function limpiar(id){
@@ -271,6 +384,7 @@ async function seguir(){
     if (e.version === version) continue;
     version = e.version;
     $('voz').setAttribute('aria-pressed', e.voz);
+    if ((e.permiso?.id || '') !== permiso) pintarPermiso(e.permiso);
     const oia = escuchando;
     escuchando = e.fase === 'escuchando';
     if (e.sesion && e.id && e.id !== actual && !$('texto').value.trim()) await abrir(e.id);
@@ -285,15 +399,111 @@ async function cambiarVoz(){
   catch (e) { error(e.message); }
 }
 
+// ---- adjuntos
+function dibujarAdjuntos(){
+  $('adjuntos').hidden = !adjuntos.length;
+  $('adjuntos').replaceChildren(...adjuntos.map(a => a.nodo));
+  revisar();
+}
+function quitarAdjunto(a){
+  adjuntos = adjuntos.filter(x => x !== a);
+  a.corte?.abort();
+  if (a.url) URL.revokeObjectURL(a.url);
+  if (a.id) api('DELETE', '/archivos/' + a.id).catch(() => {});
+  dibujarAdjuntos();
+}
+async function adjuntar(archivo){
+  if (adjuntos.length >= MAX_ADJUNTOS) { error(`Puedes adjuntar hasta ${MAX_ADJUNTOS} archivos por mensaje.`); return; }
+  if (!archivo.size || archivo.size > MAX_MB * 1048576) { error(`«${archivo.name}» está vacío o pasa de ${MAX_MB} MB.`); return; }
+  const a = { nombre: archivo.name, corte: new AbortController(), nodo: document.createElement('div') };
+  const nombre = document.createElement('span'), x = boton('', () => quitarAdjunto(a));
+  a.nodo.className = 'adjunto subiendo';
+  if (verEnPagina(archivo.type)) {
+    const img = document.createElement('img'); img.alt = ''; img.src = a.url = URL.createObjectURL(archivo); a.nodo.append(img);
+  }
+  nombre.textContent = 'Subiendo…';
+  x.setAttribute('aria-label', 'Quitar ' + archivo.name);
+  x.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  a.nodo.append(nombre, x);
+  adjuntos.push(a); dibujarAdjuntos();
+  try {
+    const r = await fetch('/api/archivos?nombre=' + encodeURIComponent(archivo.name), {
+      method: 'POST', headers: { 'X-Viernes-Clave': clave }, body: archivo, signal: a.corte.signal,
+    });
+    const datos = await r.json();
+    if (!r.ok) throw new Error(datos.error);
+    if (!adjuntos.includes(a)) { api('DELETE', '/archivos/' + datos.id).catch(() => {}); return; }
+    a.id = datos.id; nombre.textContent = archivo.name; a.nodo.classList.remove('subiendo');
+    dibujarAdjuntos();
+  } catch (e) {
+    if (e.name === 'AbortError') return;
+    quitarAdjunto(a);
+    error(`No pude subir «${archivo.name}». ${e.message || ''}`);
+  }
+}
+function elegidos(entrada){
+  error('');
+  for (const f of entrada.files) adjuntar(f);
+  entrada.value = '';
+}
+
+// ---- permiso para comandos delicados
+function pintarPermiso(p){
+  permiso = p ? p.id : '';
+  $('permiso').hidden = !p;
+  $('permitir').disabled = $('rechazar').disabled = false;
+  if (p) { $('porque').textContent = (p.explicacion || 'Viernes necesita tu permiso').replace(/[.\s]*$/, '. ¿Lo permites?'); $('comando').textContent = p.comando; }
+}
+async function decidir(permitir){
+  $('permitir').disabled = $('rechazar').disabled = true;
+  try { await api('POST', '/permiso', { id: permiso, permitir }); $('permiso').hidden = true; }
+  catch (e) { error(e.message); if (e.codigo) $('permiso').hidden = true; else $('permitir').disabled = $('rechazar').disabled = false; }
+}
+
+// ---- modelo
+async function cargarModelos(){
+  const r = await api('GET', '/modelos');
+  const elegido = r.modelos.find(m => m.id === r.elegido) || r.modelos[0];
+  $('cual').textContent = elegido.nombre;
+  return r;
+}
+async function mostrarModelos(){
+  const espera = document.createElement('p'); espera.textContent = 'Buscando modelos…';
+  $('opciones').replaceChildren(espera);
+  $('modelos').showModal();
+  let r;
+  try { r = await cargarModelos(); } catch (e) { $('modelos').close(); error(e.message); return; }
+  const nodos = []; let grupo = '';
+  for (const m of r.modelos) {
+    if (m.grupo !== grupo) { grupo = m.grupo; const h = document.createElement('h3'); h.textContent = grupo; nodos.push(h); }
+    const b = boton('', async () => {
+      try { await api('POST', '/modelo', { id: m.id }); $('cual').textContent = m.nombre; error(''); }
+      catch (e) { error(e.message); }
+      $('modelos').close();
+    });
+    const n = document.createElement('b'), d = document.createElement('small');
+    n.textContent = m.nombre; d.textContent = m.descripcion + (m.ve ? '' : ' No ve fotos.');
+    b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', m.id === r.elegido);
+    b.append(n, d); nodos.push(b);
+  }
+  $('opciones').replaceChildren(...nodos);
+  $('opciones').querySelector('[aria-checked=true]')?.focus();
+}
+
+function revisar(){
+  $('enviar').disabled = ocupado || !clave || adjuntos.some(a => !a.id) || !($('texto').value.trim() || adjuntos.length);
+}
 async function enviar(){
   const caja = $('texto'), texto = caja.value.trim();
-  if (!texto || ocupado) return;
+  if (ocupado || adjuntos.some(a => !a.id) || !(texto || adjuntos.length)) return;
   const mia = vuelta;
   error(''); ocupado = true; $('enviar').disabled = true;
   try {
-    const r = await api('POST', '/mensajes', { id: actual, texto });
+    const r = await api('POST', '/mensajes', { id: actual, texto, archivos: adjuntos.map(a => a.id) });
     if (mia !== vuelta) return;
-    caja.value = ''; medir();
+    caja.value = '';
+    for (const a of adjuntos) if (a.url) URL.revokeObjectURL(a.url);
+    adjuntos = []; dibujarAdjuntos(); medir();
     actual = r.id; memoria.poner('actual', actual);
     await actualizar(); abajo();
   } catch (e) {
@@ -303,7 +513,7 @@ async function enviar(){
 }
 function medir(){
   const c = $('texto'); c.style.height = 'auto'; c.style.height = c.scrollHeight + 2 + 'px';
-  $('enviar').disabled = ocupado || !clave || !c.value.trim();
+  revisar();
 }
 
 // ---- lista de conversaciones
@@ -342,6 +552,13 @@ $('texto').addEventListener('keydown', e => {
 });
 $('menu').onclick = mostrarLista;
 $('voz').onclick = cambiarVoz;
+$('foto').onclick = () => $('elegirFoto').click();
+$('documento').onclick = () => $('elegirDocumento').click();
+$('elegirFoto').onchange = $('elegirDocumento').onchange = e => elegidos(e.target);
+$('permitir').onclick = () => decidir(true);
+$('rechazar').onclick = () => decidir(false);
+$('modelo').onclick = mostrarModelos;
+$('modelos').addEventListener('click', e => { if (e.target === $('modelos')) $('modelos').close(); });
 $('nuevo').onclick = () => { limpiar(''); $('texto').focus(); };
 $('nuevo2').onclick = () => { $('cajon').close(); limpiar(''); $('texto').focus(); };
 $('cajon').addEventListener('click', e => { if (e.target === $('cajon')) $('cajon').close(); });
@@ -350,10 +567,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { ac
 if (!clave) {
   $('saludo').textContent = 'Abre el chat desde Termux';
   $('ayuda').textContent = 'Escribe viernes --chat y esta página se abrirá con tu clave.';
-  $('texto').disabled = true;
+  for (const id of ['texto', 'foto', 'documento', 'modelo', 'voz']) $(id).disabled = true;
 } else {
   if (memoria.leer('actual')) abrir(memoria.leer('actual'));
   seguir();
+  cargarModelos().catch(() => {});
 }
 </script>
 </body>

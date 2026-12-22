@@ -44,13 +44,14 @@ Comprueba que la clave y los modelos funcionan (no ejecuta ningún comando):
 - Cualquier otra API compatible con OpenAI se configura con `VIERNES_OPENAI_URL`, `VIERNES_OPENAI_KEY` y `VIERNES_OPENAI_MODELOS`.
 
 ## Uso
-    python viernes.py
+    viernes             # abre el chat, te saluda y te escucha
+    viernes --chat      # abre el chat en silencio
+    viernes --terminal  # solo voz, dentro de Termux y sin chat
+    viernes --texto     # escribir dentro de Termux
 
-### Chat escrito
+### Chat
 
-    viernes --chat
-
-Abre un chat en la app Viernes Escucha o, si no está vinculada, en el navegador del celular. Usa el mismo agente, pero escribe en vez de hablar y guarda las conversaciones en `~/.viernes/chats`. Deja Termux abierto mientras lo usas y ciérralo con Ctrl+C.
+Se abre en la app Viernes Escucha o, si no está vinculada, en el navegador del celular. Guarda las conversaciones en `~/.viernes/chats`. Deja Termux abierto mientras lo usas y ciérralo con Ctrl+C.
 
 Con [Viernes Escucha](https://github.com/CarlLince/viernes-escucha) vinculada («Vincular pantalla con Termux»), además:
 
@@ -59,8 +60,11 @@ Con [Viernes Escucha](https://github.com/CarlLince/viernes-escucha) vinculada (�
 - **Despertarlo:** di «viernes», sin aplausos, espera el pitido y habla. Sigue la conversación hasta que te quedes callado o digas «adiós». Con la voz apagada te escucha igual, pero contesta por escrito.
 - **«No oírme»** suelta el micrófono. Oír todo el tiempo gasta algo más de batería.
 
-- Solo funciona en el propio celular y con una clave que se crea sola. Para entrar, usa siempre `viernes --chat`.
-- Por ahora el chat no puede pedir permiso: los comandos que lo necesitan (borrar, tocar claves) no se ejecutan y te avisa.
+- **Modelo:** el selector junto al mensaje muestra tus modelos de Gemini y los gratuitos de OpenRouter, con una descripción corta. Si el elegido falla, contesta otro y te avisa. En «Automático» decide Viernes.
+- **Fotos y documentos:** adjunta hasta 6 archivos de 50 MB por mensaje. Viernes los ve o los lee, los edita con herramientas como ffmpeg y te devuelve el resultado con **Abrir** y **Guardar**. Nunca cambia el original. Todavía no genera imágenes con IA.
+- Lo que adjuntas se envía al proveedor del modelo que contesta (Google u OpenRouter). Se guarda en `~/.viernes/archivos` y se borra con su conversación.
+- Solo funciona en el propio celular y con una clave que se crea sola. Para entrar, usa siempre `viernes` o `viernes --chat`.
+- Los comandos que necesitan permiso (borrar, tocar claves) muestran **Permitir** y **Rechazar** en el chat y en la notificación. Si nadie contesta en 2 minutos, no se ejecutan.
 
 ## Seguridad
 Viernes ejecuta comandos en tu teléfono y solo pregunta antes de borrar o de tocar claves: lee cada confirmación antes de aceptar. Los audios temporales se borran al salir. Úsalo bajo tu propia responsabilidad.

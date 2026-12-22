@@ -48,6 +48,7 @@ GUIA = """CONTROL DE PANTALLA  (python ~/viernes/pantalla.py COMANDO)
   leer                              lista lo que hay en pantalla; cada línea: (x,y) tipo "texto" [descripción] banderas
   ventana N                         activa durante N segundos la ventana de escucha directa para «viernes»
   ver [-o foto.jpg]                 toma una captura de pantalla y devuelve su ruta para que la veas
+  abrir "WhatsApp"                  abre una app por su nombre y comprueba que quedó al frente
   volver                            regresa a la app que el usuario tenía abierta antes de llamar a Viernes
   captura [-o foto.jpg]             guarda una foto de la pantalla (para apps cuyo texto no se puede leer)
   tocar X Y [--largo]               toca esas coordenadas (las que salen en leer)
@@ -64,7 +65,7 @@ CÓMO TRABAJAR
      usuario tenía abierta), espera 1 s y lee otra vez.
   2. Decide UN solo paso, hazlo y vuelve a leer para comprobar el resultado. Repite hasta terminar.
   3. Después de abrir una app o de tocar algo, espera 1 o 2 segundos (sleep 1) antes de leer.
-  4. Abrir una app: monkey -p PAQUETE 1   (el paquete sale en la línea APP: de leer).
+  4. Abrir una app: abrir "NOMBRE" (también acepta el paquete que sale en la línea APP: de leer).
   5. Compartir un enlace directo: am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "URL" -p PAQUETE_DESTINO
      y luego elegir el contacto con tocar-texto.
   6. Si leer casi no trae texto (juegos, algunos videos, fotos), usa `python ~/viernes/pantalla.py ver` para ver la pantalla.
@@ -1907,14 +1908,80 @@ def lanzar_app(paquete):
         ["am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", paquete],
         ["monkey", "-p", paquete, "-c", "android.intent.category.LAUNCHER", "1"],
     ]
+    sin_error = False
     for cmd in intentos:
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
         except (OSError, subprocess.TimeoutExpired):
             continue
         if r.returncode == 0 and "Error" not in (r.stdout + r.stderr):
-            return True
-    return False
+            sin_error = True
+            frente = esta_al_frente(paquete)
+            if frente or frente is None:  # abierta, o no hay forma de comprobarlo
+                return True
+    return sin_error and esta_al_frente(paquete) is not False
+
+
+def pedir_suave(mensaje):
+    """Como pedir(), pero devuelve el error en vez de cerrar el programa."""
+    try:
+        return pedir(mensaje)
+    except SystemExit as e:
+        return {"ok": False, "sin_app": True, "error": str(e)}
+
+
+def esta_al_frente(paquete, espera=4.0):
+    """True/False según la app que se ve ahora; None si la app Viernes no puede mirar la pantalla."""
+    limite = time.time() + espera
+    while True:
+        r = pedir_suave({"c": "leer"})
+        if r.get("ok"):
+            m = re.match(r"APP: (\S+)", r["texto"])
+            if m and m.group(1) == paquete:
+                return True
+        elif "No pude leer" not in r.get("error", ""):
+            return None
+        if time.time() >= limite:
+            return False
+        time.sleep(0.5)
+
+
+# Por si la app Viernes Escucha no contesta o es una versión que no sabe abrir apps.
+PAQUETES = {
+    "whatsapp": "com.whatsapp", "youtube": "com.google.android.youtube", "chrome": "com.android.chrome",
+    "youtube music": "com.google.android.apps.youtube.music", "yt music": "com.google.android.apps.youtube.music",
+    "spotify": "com.spotify.music", "maps": "com.google.android.apps.maps", "google maps": "com.google.android.apps.maps",
+    "gmail": "com.google.android.gm", "instagram": "com.instagram.android", "facebook": "com.facebook.katana",
+    "messenger": "com.facebook.orca", "telegram": "org.telegram.messenger", "tiktok": "com.zhiliaoapp.musically",
+    "netflix": "com.netflix.mediaclient", "play store": "com.android.vending", "ajustes": "com.android.settings",
+    "termux": "com.termux", "discord": "com.discord", "fotos": "com.google.android.apps.photos",
+}
+
+
+def abrir_app(nombre):
+    """Abre una app por su nombre, probando varias vías y comprobando el resultado. Devuelve (bien, mensaje)."""
+    nombre = nombre.strip()
+    r = pedir_suave({"c": "abrir", "app": nombre})
+    if r.get("ok") and r.get("abierta"):
+        return True, "%s está abierta (%s)." % (r.get("nombre", nombre), r["app"])
+    if r.get("parecidas"):
+        return False, "No hay una app que se llame «%s». Parecidas: %s." % (nombre, ", ".join(r["parecidas"]))
+    paquete = r.get("app") or PAQUETES.get(nombre.lower())
+    if not paquete and re.fullmatch(r"[A-Za-z]\w*(?:\.\w+)+", nombre):
+        paquete = nombre
+    if paquete and lanzar_app(paquete):
+        if esta_al_frente(paquete, 0) is None:
+            return True, "Mandé abrir %s, pero no puedo comprobarlo: %s" % (nombre, r.get("error", ""))
+        return True, "%s está abierta (%s)." % (nombre, paquete)
+    # Último recurso: buscar su icono en la pantalla de inicio, como haría una persona.
+    if not r.get("sin_app") and pedir_suave({"c": "tecla", "tecla": "inicio"}).get("ok"):
+        time.sleep(1)
+        if pedir_suave({"c": "tocar_texto", "texto": r.get("nombre") or nombre, "exacto": True}).get("ok"):
+            if not paquete or esta_al_frente(paquete):
+                return True, "Toqué el icono de %s en la pantalla de inicio." % nombre
+    if r.get("sin_instalar"):
+        return False, r["error"]
+    return False, "No pude abrir «%s». %s" % (nombre, r.get("error", ""))
 
 
 def main():
@@ -1923,6 +1990,8 @@ def main():
     sub.add_parser("ayuda")
     sub.add_parser("leer")
     sub.add_parser("volver")
+    p = sub.add_parser("abrir")
+    p.add_argument("app")
     p = sub.add_parser("ver")
     p.add_argument("-o", "--salida", default="~/viernes/pantalla.jpg")
     p = sub.add_parser("captura")
@@ -1993,6 +2062,10 @@ def main():
         print(GUIA)
     elif a.cmd == "leer":
         print(leer_pantalla())
+    elif a.cmd == "abrir":
+        bien, mensaje = abrir_app(a.app)
+        print(("OK: " if bien else "ERROR: ") + mensaje)
+        sys.exit(0 if bien else 2)
     elif a.cmd == "volver":
         r = pedir({"c": "ultima"})
         if not r.get("ok"):
