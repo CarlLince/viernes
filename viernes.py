@@ -59,7 +59,8 @@ def _intentar_despertar_existente():
         else:
             log_evento(f"error: {e}")
 
-_intentar_despertar_existente()
+if not any(a.startswith("--probar") for a in sys.argv[1:]):
+    _intentar_despertar_existente()
 
 import base64
 import argparse
@@ -121,12 +122,31 @@ COMANDOS_SALIDA = {"adios", "descansa", "apagate", "salir"}
 LOG_COMANDOS = os.path.expanduser("~/.viernes.log")
 NOTIFICAR = True  # Avisos también como notificación de Android (requiere termux-api)
 # Segundos que se deja de usar un modelo después de fallar con ese código HTTP
-PAUSA_POR_CODIGO = {429: 300, 500: 120, 503: 120, 504: 120, 404: 3600}
+PAUSA_POR_CODIGO = {402: 3600, 404: 3600, 408: 60, 429: 300, 500: 120, 502: 120, 503: 120, 504: 120}
+PAUSA_CLAVE = 600  # Segundos que se deja de usar un proveedor que rechaza la clave
 
 
 OPENAI_URL = os.getenv("VIERNES_OPENAI_URL", "").strip()
 OPENAI_KEY = os.getenv("VIERNES_OPENAI_KEY", "").strip()
 OPENAI_MODELOS = [m.strip() for m in os.getenv("VIERNES_OPENAI_MODELOS", "").split(",") if m.strip()]
+
+# OpenRouter: una sola clave para muchos modelos (https://openrouter.ai/keys).
+# "openrouter/free" elige solo un modelo gratuito que sepa usar herramientas.
+OPENROUTER_URL = os.getenv("VIERNES_OPENROUTER_URL", "").strip() or "https://openrouter.ai/api/v1"
+OPENROUTER_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+OPENROUTER_MODELOS = [
+    m.strip() for m in os.getenv("VIERNES_OPENROUTER_MODELOS", "").split(",") if m.strip()
+] or ["openrouter/free"]
+OPENROUTER_MAX_TOKENS = entero_de_entorno("VIERNES_OPENROUTER_MAX_TOKENS", 8192)
+GEMINI_KEY = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+# Qué proveedor va primero: "gemini" (por defecto) u "openrouter". El otro queda de respaldo.
+PROVEEDOR = os.getenv("VIERNES_PROVEEDOR", "gemini").strip().lower()
+
+
+def proveedor_de(modelo):
+    """'openrouter', 'openai' o 'gemini', según el prefijo del modelo en la lista."""
+    prefijo = modelo.split(":", 1)[0]
+    return prefijo if prefijo in ("openrouter", "openai") else "gemini"
 
 
 def leer_modelos_openai():
@@ -136,7 +156,7 @@ def leer_modelos_openai():
 
 
 def leer_modelos():
-    """Lista de modelos en orden de preferencia, sin repetidos."""
+    """Lista de modelos en orden de preferencia, sin repetidos y solo de proveedores con clave."""
     openai_models = leer_modelos_openai()
     if os.getenv("VIERNES_SOLO_OPENAI") == "1":
         return list(dict.fromkeys(openai_models))
@@ -144,7 +164,13 @@ def leer_modelos():
     if not modelos:
         principal = os.getenv("VIERNES_MODELO", "").strip()
         modelos = ([principal] if principal else []) + MODELOS_POR_DEFECTO
-    modelos = modelos + openai_models
+    if not GEMINI_KEY:
+        modelos = []
+    openrouter = [f"openrouter:{m}" for m in OPENROUTER_MODELOS] if OPENROUTER_KEY else []
+    if PROVEEDOR == "openrouter":
+        modelos = openrouter + modelos + openai_models
+    else:
+        modelos = modelos + openrouter + openai_models
     return list(dict.fromkeys(modelos))
 
 
@@ -883,6 +909,10 @@ class ErrorGemini(Exception):
     def motivo_corto(self):
         if self.codigo == 429:
             return "se quedó sin cupo"
+        if self.codigo == 402:
+            return "no tiene saldo"
+        if self.codigo in (400, 401, 403):
+            return "rechazó la petición o la clave"
         if self.codigo == 404:
             return "no está disponible con tu clave"
         return "está saturado"
@@ -890,6 +920,10 @@ class ErrorGemini(Exception):
     def voz_cambio(self):
         if self.codigo == 429:
             return "Se acabó el cupo del modelo, jefe. Cambio al respaldo."
+        if self.codigo == 402:
+            return "No hay saldo para ese modelo, jefe. Cambio al respaldo."
+        if self.codigo in (400, 401, 403):
+            return "El modelo rechazó la petición, jefe. Cambio al respaldo."
         if self.codigo == 404:
             return "El modelo no está disponible, jefe. Cambio al respaldo."
         return "El modelo está saturado, jefe. Cambio al respaldo."
@@ -899,9 +933,11 @@ class ErrorGemini(Exception):
             texto = "Se acabó el cupo del modelo. Espera un rato."
         elif self.codigo == 404:
             texto = "Tu clave no tiene acceso a ese modelo."
-        elif self.codigo in (400, 403):
-            texto = "Google rechazó la petición. Revisa la clave y el modelo."
-        elif self.codigo in (500, 503, 504):
+        elif self.codigo == 402:
+            texto = "No hay saldo en tu cuenta para ese modelo."
+        elif self.codigo in (400, 401, 403):
+            texto = "El proveedor rechazó la petición. Revisa la clave y el modelo."
+        elif self.codigo in (408, 500, 502, 503, 504):
             texto = "El modelo está saturado. Intenta de nuevo en un momento."
         else:
             texto = "No pude contactar al modelo."
@@ -963,8 +999,31 @@ def _normalizar_esquema_openai(esquema):
     return nuevo
 
 
-def llamar_openai(historial, modelo_nombre):
-    endpoint = OPENAI_URL.rstrip("/")
+def _codigo_http(valor):
+    """Código de error como entero (algunas API lo mandan como texto), o None."""
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return None
+
+
+def _error_openai(err, codigo=None):
+    """Convierte el objeto 'error' de una API tipo OpenAI en ErrorGemini."""
+    if not isinstance(err, dict):
+        return ErrorGemini(codigo or 502, str(err))
+    detalle = str(err.get("message") or "Error devuelto por la API")
+    meta = err.get("metadata")
+    if isinstance(meta, dict):
+        if meta.get("raw"):
+            detalle += f" | raw: {str(meta['raw'])[:200]}"
+        if meta.get("provider_name"):
+            detalle += f" | provider: {str(meta['provider_name'])[:200]}"
+    return ErrorGemini(codigo or _codigo_http(err.get("code")) or 502, detalle)
+
+
+def llamar_openai(historial, modelo_nombre, url=None, clave=None, max_tokens=None):
+    """Llama a una API tipo OpenAI (OpenRouter u otra) y devuelve la respuesta con forma de Gemini."""
+    endpoint = (url or OPENAI_URL).rstrip("/")
     if not endpoint.endswith("/chat/completions"):
         endpoint += "/chat/completions"
 
@@ -992,11 +1051,14 @@ def llamar_openai(historial, modelo_nombre):
         if rol == "user":
             user_text_parts = []
             func_responses = []
+            hay_imagen = False
             for p in parts:
                 if "text" in p:
                     user_text_parts.append(p["text"])
                 elif "functionResponse" in p:
                     func_responses.append(p["functionResponse"])
+                elif "inline_data" in p:
+                    hay_imagen = True
 
             if user_text_parts:
                 mensajes.append({"role": "user", "content": "\n".join(user_text_parts)})
@@ -1024,6 +1086,12 @@ def llamar_openai(historial, modelo_nombre):
                     "role": "tool",
                     "tool_call_id": call_id,
                     "content": content_str,
+                })
+            if hay_imagen:
+                mensajes.append({
+                    "role": "user",
+                    "content": "[Aviso del programa: aquí iba una imagen, pero con este modelo no puedes verla. "
+                               "No inventes lo que muestra; usa «pantalla.py leer» o dilo.]",
                 })
 
         elif rol == "model":
@@ -1069,10 +1137,12 @@ def llamar_openai(historial, modelo_nombre):
     }
     if tools_openai:
         cuerpo["tools"] = tools_openai
+    if max_tokens:
+        cuerpo["max_tokens"] = max_tokens
 
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {OPENAI_KEY}",
+        "Authorization": f"Bearer {clave or OPENAI_KEY}",
         "User-Agent": "Viernes/1.0",
     }
 
@@ -1085,20 +1155,19 @@ def llamar_openai(historial, modelo_nombre):
     try:
         with urllib.request.urlopen(peticion, timeout=60) as respuesta:
             res_json = json.load(respuesta)
-            if "error" in res_json:
-                err_obj = res_json.get("error")
-                msg = err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)
-                codigo = err_obj.get("code") if isinstance(err_obj, dict) else None
-                raise ErrorGemini(codigo, msg or "Error devuelto por OpenAI API")
+            if res_json.get("error"):
+                raise _error_openai(res_json["error"])
             choices = res_json.get("choices")
             if not choices or not isinstance(choices, list):
-                raise ErrorGemini(None, "La respuesta no contiene 'choices'")
-            eleccion = choices[0].get("message", {})
+                raise ErrorGemini(502, "La respuesta no contiene 'choices'")
+            if choices[0].get("error"):  # OpenRouter: falló a mitad de la respuesta
+                raise _error_openai(choices[0]["error"])
+            eleccion = choices[0].get("message") or {}
             contenido_txt = eleccion.get("content", "") or ""
             tool_calls = eleccion.get("tool_calls") or []
 
             if not contenido_txt.strip() and not tool_calls:
-                raise ErrorGemini(None, "La respuesta del modelo vino vacía")
+                raise ErrorGemini(502, "La respuesta del modelo vino vacía")
 
             parts_res = []
             if contenido_txt:
@@ -1132,11 +1201,13 @@ def llamar_openai(historial, modelo_nombre):
             }
     except urllib.error.HTTPError as e:
         try:
-            detalle = json.load(e).get("error", {}).get("message", "")
+            err = json.load(e).get("error") or str(e)
         except Exception:
-            detalle = ""
-        raise ErrorGemini(e.code, detalle or str(e)) from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+            err = str(e)
+        raise _error_openai(err, e.code) from None
+    except TimeoutError:
+        raise ErrorGemini(504, "El modelo tardó demasiado en responder") from None
+    except (urllib.error.URLError, OSError, ValueError) as e:
         raise ErrorGemini(None, str(e)) from None
 
 
@@ -1182,27 +1253,60 @@ def candidatos():
     return libres + [m for m in MODELOS if m not in libres]
 
 
+def llamar_modelo(api_key, historial, modelo):
+    """Llama al modelo con el proveedor que le toca."""
+    proveedor = proveedor_de(modelo)
+    if proveedor == "openrouter":
+        return llamar_openai(historial, modelo.split(":", 1)[1], OPENROUTER_URL, OPENROUTER_KEY,
+                             OPENROUTER_MAX_TOKENS)
+    if proveedor == "openai":
+        return llamar_openai(historial, modelo.split(":", 1)[1])
+    return llamar_gemini(api_key, historial, modelo)
+
+
+def pausar(modelo, codigo):
+    """Deja de usar un tiempo el modelo que falló. False si probar otro no ayudaría."""
+    if codigo in PAUSA_POR_CODIGO:
+        PAUSAS[modelo] = time.time() + PAUSA_POR_CODIGO[codigo]
+        return True
+    if codigo is None:
+        return False  # sin internet: otro modelo tampoco va a responder
+    proveedor = proveedor_de(modelo)
+    # Gemini contesta 400 o 403 cuando la clave es mala; en los demás, eso es cosa de un solo modelo.
+    if codigo == 401 or (proveedor == "gemini" and codigo in (400, 403)):
+        afectados = [m for m in MODELOS if proveedor_de(m) == proveedor]
+    else:
+        afectados = [modelo]
+    if len(afectados) == len(MODELOS):
+        return False
+    for m in afectados:
+        PAUSAS[m] = time.time() + PAUSA_CLAVE
+    return True
+
+
 def consultar_con_respaldo(api_key, historial):
-    """Llama a Gemini; si el modelo está saturado o sin cupo, avisa y prueba con el siguiente."""
+    """Consulta al modelo; si está saturado, sin cupo o sin clave válida, avisa y prueba el siguiente."""
     cara.estado("pensando")
     global ULTIMO_MODELO
     lista = candidatos()
     ultimo_error = None
+    sin_clave = set()  # proveedores que rechazaron la clave en esta consulta
     for i, modelo in enumerate(lista):
+        if proveedor_de(modelo) in sin_clave:
+            continue
         if ULTIMO_MODELO is not None and modelo != ULTIMO_MODELO:
             neutralizar_firmas(historial)
         try:
-            if modelo.startswith("openai:"):
-                respuesta = llamar_openai(historial, modelo.split(":", 1)[1])
-            else:
-                respuesta = llamar_gemini(api_key, historial, modelo)
+            respuesta = llamar_modelo(api_key, historial, modelo)
         except ErrorGemini as e:
-            if e.codigo not in PAUSA_POR_CODIGO:
-                raise  # clave inválida, petición mala, sin internet...: otro modelo no ayuda
+            if not pausar(modelo, e.codigo):
+                raise
             ultimo_error = e
-            PAUSAS[modelo] = time.time() + PAUSA_POR_CODIGO[e.codigo]
-            if i + 1 < len(lista):
-                avisar(f"{modelo} {e.motivo_corto()}; cambio a {lista[i + 1]}.", e.voz_cambio())
+            if e.codigo == 401 or (proveedor_de(modelo) == "gemini" and e.codigo in (400, 403)):
+                sin_clave.add(proveedor_de(modelo))
+            siguiente = next((m for m in lista[i + 1:] if proveedor_de(m) not in sin_clave), None)
+            if siguiente:
+                avisar(f"{modelo} {e.motivo_corto()}; cambio a {siguiente}.", e.voz_cambio())
             continue
         if ULTIMO_MODELO is not None and modelo != ULTIMO_MODELO and modelo == MODELOS[0]:
             avisar(f"{modelo} ya está disponible otra vez; vuelvo a usarlo.",
@@ -1211,6 +1315,26 @@ def consultar_con_respaldo(api_key, historial):
         return respuesta
     ultimo_error.todos = True
     raise ultimo_error
+
+
+def probar_modelos(api_key):
+    """Prueba cada modelo con una orden que obliga a usar una herramienta. No ejecuta nada."""
+    orden = [{"role": "user", "parts": [{"text": "Dime qué hora es usando el comando date."}]}]
+    bien = 0
+    for modelo in MODELOS:
+        inicio = time.time()
+        try:
+            respuesta = llamar_modelo(api_key, orden, modelo)
+        except ErrorGemini as e:
+            print(f"[FALLA] {modelo}: {e.codigo or 'sin conexión'} {redactar(str(e.detalle))[:200]}")
+            continue
+        candidato = (respuesta.get("candidates") or [{}])[0]
+        partes = (candidato.get("content") or {}).get("parts") or []
+        usa = any(p.get("functionCall") for p in partes)
+        bien += usa
+        print(f"[{'OK' if usa else 'SIN HERRAMIENTAS'}] {modelo} ({time.time() - inicio:.1f} s)")
+    print(f"{bien} de {len(MODELOS)} modelos listos para Viernes.")
+    return bien > 0
 
 
 # ---------------------------------------------------------------------------
@@ -1279,7 +1403,7 @@ def procesar_orden(api_key, historial, orden):
             respuesta = consultar_con_respaldo(api_key, historial)
         except ErrorGemini as e:
             del historial[base:]
-            print(f"[Error Gemini {e.codigo}] {e.detalle}")
+            print(f"[Error del modelo {e.codigo}] {e.detalle}")
             hablar(e.para_voz())
             return
 
@@ -1387,6 +1511,7 @@ def main():
     parser.add_argument("--texto", action="store_true", help="escribe las órdenes en vez de hablarlas")
     parser.add_argument("--mudo", action="store_true", help="no reproduce voz (solo muestra texto)")
     parser.add_argument("--probar-voz", action="store_true", help="dice una frase de prueba con la voz configurada y sale")
+    parser.add_argument("--probar-modelos", action="store_true", help="comprueba la clave y cada modelo configurado y sale")
     args = parser.parse_args()
     MODO_TEXTO, MUDO = args.texto, args.mudo
 
@@ -1395,13 +1520,16 @@ def main():
         hablar("Hola jefe, soy Viernes. Esta es mi voz.")
         return
 
-    verificar_herramientas()
-    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-    if not api_key:
+    if not MODELOS:
         sys.exit(
-            "Falta la variable de entorno GEMINI_API_KEY.\n"
-            'Configúrala con: export GEMINI_API_KEY="tu_clave"'
+            "Falta una clave: configura GEMINI_API_KEY u OPENROUTER_API_KEY.\n"
+            'Por ejemplo: export OPENROUTER_API_KEY="tu_clave"  (se crea en https://openrouter.ai/keys)'
         )
+    api_key = GEMINI_KEY
+    if args.probar_modelos:
+        sys.exit(0 if probar_modelos(api_key) else 1)
+
+    verificar_herramientas()
 
     cara.iniciar(burbuja=True)
     historial = []

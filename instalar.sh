@@ -54,27 +54,36 @@ if [ -n "$EXTRA" ]; then pkg install -y $EXTRA; fi
 cd "$DIR"
 if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
-# 5) Clave de Gemini (se pide una sola vez)
+# 5) Claves (se piden una sola vez): Gemini, OpenRouter o las dos
 if [ ! -f "$ENVFILE" ]; then
-  # AJUSTA: detecta el nombre de variable que usa el código (si no, GEMINI_API_KEY)
-  VAR=$(grep -rhoE --include='*.py' "(environ\[|environ\.get\(|getenv\()[\"'][A-Za-z_]+[\"']" "$DIR" \
-        | grep -oE "[A-Z][A-Z_]{3,}" | grep -E "KEY|API" | head -1 || true)
-  VAR=${VAR:-GEMINI_API_KEY}
-
   echo
-  echo "Crea tu clave gratis en https://aistudio.google.com/apikey y pégala aquí."
+  echo "Crea tu clave gratis de Gemini en https://aistudio.google.com/apikey y pégala aquí."
+  echo "(Si solo vas a usar OpenRouter, deja esto vacío y pulsa Enter.)"
   read -r -s -p "Clave de Gemini: " KEY < /dev/tty
   echo
-  if [ -z "$KEY" ]; then
-    echo "No pegaste ninguna clave. Ejecuta el instalador otra vez."
-    exit 1
+  ( umask 077; : > "$ENVFILE" )
+  if [ -n "$KEY" ]; then
+    {
+      echo "export GEMINI_API_KEY='$KEY'"
+      echo "export GOOGLE_API_KEY='$KEY'"
+    } >> "$ENVFILE"
   fi
-  {
-    echo "export $VAR='$KEY'"
-    echo "export GEMINI_API_KEY='$KEY'"
-    echo "export GOOGLE_API_KEY='$KEY'"
-  } > "$ENVFILE"
-  chmod 600 "$ENVFILE"
+fi
+if ! grep -qs "OPENROUTER_API_KEY=" "$ENVFILE"; then
+  echo
+  echo "Opcional: OpenRouter da acceso a muchos modelos, algunos gratis, con una sola clave."
+  echo "Créala en https://openrouter.ai/keys y pégala aquí, o pulsa Enter para saltarlo."
+  read -r -s -p "Clave de OpenRouter: " KEY_OR < /dev/tty
+  echo
+  if [ -n "$KEY_OR" ]; then
+    echo "export OPENROUTER_API_KEY='$KEY_OR'" >> "$ENVFILE"
+  fi
+fi
+chmod 600 "$ENVFILE"
+if ! grep -qsE "(GEMINI|GOOGLE|OPENROUTER)_API_KEY=" "$ENVFILE"; then
+  rm -f "$ENVFILE"
+  echo "No pegaste ninguna clave. Ejecuta el instalador otra vez."
+  exit 1
 fi
 if ! grep -qs "viernes_env" "$HOME/.bashrc"; then
   echo '[ -f "$HOME/.viernes_env" ] && . "$HOME/.viernes_env"' >> "$HOME/.bashrc"

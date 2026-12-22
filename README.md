@@ -1,11 +1,11 @@
 # Viernes
 
-Agente de terminal por voz para Termux (Android) con Gemini. Le hablas, entiende la orden y ejecuta comandos en tu teléfono, siempre con tu confirmación.
+Agente de terminal por voz para Termux (Android) con Gemini u OpenRouter. Le hablas, entiende la orden y ejecuta comandos en tu teléfono, y te pide permiso antes de borrar algo.
 
 ## Características
 - Alterna entre modo voz y modo escritura.
-- Cambio automático de modelo de Gemini, con aviso.
-- Comandos con confirmación, lista de bloqueo y filtro de secretos.
+- Cambio automático de modelo (Gemini, OpenRouter u otra API compatible con OpenAI), con aviso.
+- Permiso antes de borrar, lista de bloqueo y filtro de secretos.
 - Voz con edge-tts (`es-CL-CatalinaNeural`); el código incluye también gTTS y la voz del teléfono.
 - Opcional: la app [Viernes Escucha](https://github.com/CarlLince/viernes-escucha) lo lanza con dos aplausos y la palabra «viernes».
 
@@ -20,11 +20,34 @@ Necesitas también la app **Termux:API** en Android. Opcional: `pkg install yt-d
 
 Saca la clave en Google AI Studio. Nunca la escribas en el código ni la subas al repositorio.
 
+### OpenRouter (opcional)
+
+Con una clave de [OpenRouter](https://openrouter.ai/keys) Viernes puede usar muchos modelos más. Sirve como respaldo de Gemini, como proveedor principal o sin Gemini. Guarda la clave en Termux así (no se ve al pegarla):
+
+    read -rsp "Clave de OpenRouter: " K && echo "export OPENROUTER_API_KEY='$K'" >> ~/.viernes_env && chmod 600 ~/.viernes_env; unset K
+
+Comprueba que la clave y los modelos funcionan (no ejecuta ningún comando):
+
+    viernes --probar-modelos
+
+| Variable | Para qué sirve | Por defecto |
+| :--- | :--- | :--- |
+| `OPENROUTER_API_KEY` | Tu clave; sin ella OpenRouter no se usa | (vacía) |
+| `VIERNES_PROVEEDOR` | `gemini` u `openrouter`: cuál va primero; el otro queda de respaldo | `gemini` |
+| `VIERNES_OPENROUTER_MODELOS` | Modelos separados por comas, en orden de preferencia | `openrouter/free` |
+| `VIERNES_OPENROUTER_MAX_TOKENS` | Tope de tokens por respuesta | `8192` |
+
+- `openrouter/free` elige solo un modelo gratuito que acepte herramientas. Los modelos gratis tienen un límite diario (50 peticiones, o 1000 si has comprado al menos 10 créditos) y cada orden puede gastar varias.
+- Si eliges otros modelos, deben aceptar herramientas ([lista](https://openrouter.ai/models?supported_parameters=tools)).
+- Tus órdenes y la salida de los comandos pasan por OpenRouter y por quien sirva el modelo; algunos proveedores gratuitos pueden guardarlas. Revísalo en la configuración de privacidad de tu cuenta.
+- Por ahora estos modelos no reciben imágenes: ver capturas de pantalla sigue necesitando Gemini.
+- Cualquier otra API compatible con OpenAI se configura con `VIERNES_OPENAI_URL`, `VIERNES_OPENAI_KEY` y `VIERNES_OPENAI_MODELOS`.
+
 ## Uso
     python viernes.py
 
 ## Seguridad
-Viernes ejecuta comandos en tu teléfono: lee cada confirmación antes de aceptar. Los audios temporales se borran al salir. Úsalo bajo tu propia responsabilidad.
+Viernes ejecuta comandos en tu teléfono y solo pregunta antes de borrar o de tocar claves: lee cada confirmación antes de aceptar. Los audios temporales se borran al salir. Úsalo bajo tu propia responsabilidad.
 
 ## Licencia
 MIT
@@ -35,10 +58,10 @@ MIT
 pkg install -y curl && curl -fsSL https://raw.githubusercontent.com/CarlLince/viernes/main/instalar.sh | bash
 ```
 
-El instalador pone los paquetes, baja Viernes, te pide tu clave de Gemini, crea el comando `viernes`, ajusta Termux y descarga la app **Viernes Escucha** (aplausos, palabra «viernes», cara flotante y control de pantalla).
+El instalador pone los paquetes, baja Viernes, te pide tu clave de Gemini y/o de OpenRouter, crea el comando `viernes`, ajusta Termux y descarga la app **Viernes Escucha** (aplausos, palabra «viernes», cara flotante y control de pantalla).
 
 ## Control de pantalla
 
 `pantalla.py` lee la pantalla y simula toques usando el servicio de accesibilidad de la app Viernes Escucha. Solo habla con `127.0.0.1` y con una clave que se guarda al tocar «Vincular pantalla con Termux». Las instrucciones para el agente están en `notas_pantalla.txt`; el instalador las agrega a tu `notas.txt`.
 
-`seguridad.py` decide qué corre solo, qué pide permiso (borrar, claves, SMS, llamadas, cámara, micrófono, ssh, sudo...) y qué se bloquea siempre (lo destructivo). Pruébalo con `python seguridad.py` o `python seguridad.py "rm archivo.txt"`.
+`seguridad.py` decide qué corre solo, qué pide permiso (borrar archivos, programas o datos, y tocar claves) y qué se bloquea siempre (borrar toda la carpeta personal, la memoria o el sistema, restablecer el teléfono, formatear...). **Todo lo demás corre sin preguntar**, incluidos SMS, llamadas, cámara y ssh. Pruébalo con `python seguridad.py` o `python seguridad.py "rm archivo.txt"`.
