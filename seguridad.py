@@ -5,12 +5,11 @@
     seguridad.nivel("rm archivo.txt")          # -> "preguntar" (pide permiso)
     seguridad.nivel("rm -rf ~")                # -> "bloquear"  (nunca se ejecuta)
 
-MODO "amplio" (el de siempre): corre solo casi todo (instalar, crear o editar archivos, descargar,
-git, scripts...).
-  - PIDE PERMISO si el comando borra archivos, carpetas o programas (rm, rmdir, find -delete,
-    pkg uninstall, git clean...), toca claves o secretos, usa SMS/llamadas/cámara/micrófono,
-    ssh/nc o sudo/kill/reboot.
-  - BLOQUEA siempre lo destructivo: rm -rf de carpetas intocables, formatear, escribir en discos...
+MODO "amplio" (el de siempre): corre solo todo lo que no borra.
+  - PIDE PERMISO si el comando borra archivos, carpetas, programas o datos (rm, rmdir, find -delete,
+    pkg uninstall, git clean, scripts que borran...) o toca claves y secretos.
+  - BLOQUEA siempre borrarlo todo: rm -rf de la carpeta personal, del sistema o de la memoria,
+    restablecer el teléfono, formatear, escribir en discos...
 MODO "estricto": solo corre solo una lista corta de comandos de lectura.
 
 Probar en Termux:  python seguridad.py            (autoprueba)
@@ -110,7 +109,7 @@ CURL_ESCRIBE = {
 INTOCABLES = {
     "/", "/data", "/data/data", "/data/data/com.termux", "/data/data/com.termux/files",
     "/data/data/com.termux/files/home", "/data/data/com.termux/files/usr", "/sdcard", "/storage",
-    "/storage/emulated", "/storage/emulated/0", HOME, os.path.dirname(HOME), ".", "..",
+    "/storage/emulated", "/storage/emulated/0", HOME + "/storage", HOME + "/storage/shared", HOME, os.path.dirname(HOME), ".", "..",
 }
 
 # Cualquier comando que toque claves o secretos pregunta (su salida iría al modelo y a la voz).
@@ -123,7 +122,7 @@ SECRETOS = re.compile(
 # Redirecciones inofensivas que se permiten (a /dev/null o entre descriptores).
 _VAR_SIMPLE = re.compile(r"\$\{[A-Za-z_]\w*\}")
 _REDIR_OK = re.compile(r"(?:&|\d)?>>?\s*/dev/null|\d?>&\d|<\s*/dev/null")
-_SEPARADORES = r"&&|\|\||[;\n|]"
+_SEPARADORES = r"&&|\|\||[;\n|]|(?<![<>&])&(?![>&])"     # el & suelto separa; 2>&1 y &> no
 _DESCARGA_Y_EJECUTA = re.compile(
     r"(curl|wget)\b[^|;&\n]*\|\s*(sudo\s+)?(sh|bash|zsh|dash|ash|python3?|node|perl|ruby|source|eval)\b"
 )
@@ -154,7 +153,7 @@ def _limpio(ruta):
     if ruta.endswith("/*"):
         ruta = ruta[:-2] or "/"
     ruta = os.path.expanduser(ruta)
-    return ruta.rstrip("/") or "/"
+    return os.path.normpath(ruta.rstrip("/") or "/")
 
 
 def _partes(texto):
@@ -212,7 +211,11 @@ def _lex(cmd):
             actual = []
         elif c == "&":
             riesgos.add("fondo")
-            actual.append(c)
+            if sig == ">" or (i and cmd[i - 1] in "<>"):
+                actual.append(c)                      # 2>&1 y &> son redirecciones
+            else:
+                segs.append("".join(actual))
+                actual = []
         else:
             actual.append(c)
         i += 1
@@ -223,6 +226,13 @@ def _lex(cmd):
 def _nucleo(t, con_privilegios=False):
     """Deja el comando de verdad: sin do/then/if, sin VAR=x y sin 'timeout 30', 'nohup', 'nice -n 5'..."""
     quitar = ENVOLTURAS | (PRIVILEGIOS if con_privilegios else set())
+    t = list(t)
+    if t and t[0].startswith("("):                     # (cd x && rm y): los paréntesis solo agrupan
+        t[0] = t[0].lstrip("(")
+        t = t if t[0] else t[1:]
+    if t and t[-1].endswith(")") and "(" not in t[-1]:
+        t[-1] = t[-1].rstrip(")")
+        t = t if t[-1] else t[:-1]
     while t:
         if t[0] in _CUERPO or re.match(r"^[A-Za-z_]\w*=", t[0]):
             t = t[1:]
@@ -478,23 +488,17 @@ def _programa_estricto(t, prof=0):
 
 
 # ==================== POLÍTICA ACTUAL (modo "amplio") ====================
-# Corre solo casi todo: instalar, crear o editar archivos, descargar, git, scripts...
-# PIDE PERMISO para borrar archivos, carpetas o programas, y para claves o secretos,
-#   SMS/llamadas/cámara/micrófono, ssh/nc y sudo/kill/reboot.
-# BLOQUEA siempre lo destructivo (rm -rf de carpetas intocables, formatear, escribir en discos...).
+# Corre solo todo lo que no borra: instalar, crear o editar archivos, descargar, git, scripts...
+# PIDE PERMISO para borrar archivos, carpetas, programas o datos, y para claves o secretos.
+# BLOQUEA siempre borrarlo todo (carpetas intocables, restablecer el teléfono, formatear, escribir en discos...).
 
 BORRAN = {"rm", "rmdir", "unlink", "shred", "truncate", "srm", "termux-saf-rm"}
-PODER = PODER - {"cmd", "input", "svc", "wm", "appops", "content"}   # solo funcionan con permisos de sistema; desde Termux no dañan nada
 DESINSTALAR = {
     "uninstall", "remove", "purge", "autoremove", "autopurge", "autoclean", "erase", "rm", "r", "un", "delete", "del",
 }
-# Termux:API que tocan privacidad o mandan algo al exterior: siguen preguntando.
-TERMUX_PRIVADO = {
-    "termux-sms-send", "termux-sms-list", "termux-telephony-call", "termux-telephony-cellinfo",
-    "termux-telephony-deviceinfo", "termux-contact-list", "termux-call-log", "termux-camera-photo",
-    "termux-camera-info", "termux-microphone-record", "termux-clipboard-get", "termux-location",
-    "termux-fingerprint", "termux-notification-list", "termux-keystore",
-}
+# Archivos del propio Viernes: tienen código que borra (sus temporales), pero son de confianza.
+_DIR_VIERNES = os.path.dirname(os.path.abspath(__file__))
+_PROPIOS = {"pantalla.py", "viernes.py", "cara.py", "notas.py", "vad.py", "seguridad.py"}
 _DEV_SEGUROS = {
     "/dev/null", "/dev/tty", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/zero", "/dev/urandom", "/dev/random",
 }
@@ -575,48 +579,48 @@ def _borra(prog, args):
     return False
 
 
-def _script_borra(ruta):
+def _script_borra(ruta, cwd=None):
     """True si el archivo no se puede leer o trae comandos que borran (entonces se pregunta)."""
+    ruta = os.path.join(cwd or "", os.path.expanduser(ruta))
+    if os.path.basename(ruta) in _PROPIOS and os.path.normpath(os.path.dirname(os.path.abspath(ruta))) in (
+        _DIR_VIERNES, os.path.join(HOME, "viernes")
+    ):
+        return False
     try:
-        with open(os.path.expanduser(ruta), "rb") as f:
+        with open(ruta, "rb") as f:
             texto = f.read(200000).decode("utf-8")
     except (OSError, ValueError):
         return True
     return bool(_BORRA_TEXTO.search(texto))
 
 
-def _codigo_o_script(args, banderas):
-    return "auto"
+def _si_borra(texto):
+    return "preguntar" if _BORRA_TEXTO.search(texto) else "auto"
 
 
-def _python_libre(args):
+def _codigo_o_script(args, banderas, todo="", cwd=None):
+    """python/node/perl...: se revisa el código en línea o el archivo; si trae borrados, pregunta."""
+    for i, a in enumerate(args):
+        if a in banderas and i + 1 < len(args):
+            return _si_borra(args[i + 1])
+    archivo = next((a for a in args if not a.startswith("-")), None)
+    if archivo is None or archivo.startswith("<"):
+        return _si_borra(todo)                # lee el código de la entrada: se revisa el comando completo
+    return "preguntar" if _script_borra(archivo, cwd) else "auto"
+
+
+def _python_libre(args, prof=0, todo="", cwd=None):
     if "-m" in args and args.index("-m") + 1 < len(args):
         i = args.index("-m")
-        modulo, resto = args[i + 1], args[i + 2:]
-        if modulo == "pip":
-            return _programa(["pip"] + resto)
-        return "auto" if modulo in ("venv", "http.server", "json.tool", "timeit", "calendar", "unittest") else "preguntar"
-    return _codigo_o_script(args, ("-c",))
+        return _programa(["pip"] + args[i + 2:], prof, todo, cwd) if args[i + 1] == "pip" else "auto"
+    return "auto" if args and set(args) <= {"-V", "--version"} else _codigo_o_script(args, ("-c",), todo, cwd)
 
 
-def _shell_libre(args, prof):
-    if "-c" in args and args.index("-c") + 1 < len(args) and prof < 3:
-        return _nivel(args[args.index("-c") + 1], prof + 1)
-    archivo = next((a for a in args if not a.startswith("-")), None)
-    if archivo is None or "-c" in args:
-        return "preguntar"
-    return "preguntar" if _script_borra(archivo) else "auto"
-
-
-def _nmap_libre(args):
-    for i, a in enumerate(args):
-        if a.startswith("-iR"):
-            return "preguntar"                # escanea direcciones al azar
-        if a.startswith("--script"):
-            valor = a.split("=", 1)[1] if "=" in a else (args[i + 1] if i + 1 < len(args) else "")
-            if re.search(r"exploit|brute|dos|intrusive|fuzzer|malware", valor):
-                return "preguntar"
-    return "auto"
+def _shell_libre(args, prof, todo="", cwd=None):
+    for i, a in enumerate(args[:-1]):
+        if re.fullmatch(r"-[a-z]*c", a):      # -c, -lc...
+            return _nivel(args[i + 1], prof + 1, cwd)
+    return _codigo_o_script(args, (), todo, cwd)
 
 
 def _bloqueado_extra(cmd):
@@ -645,84 +649,96 @@ def _bloqueado_extra(cmd):
             return True
         if prog == "mv" and any(_limpio(o) in INTOCABLES for o in objetivos[:-1]):
             return True
-        if prog == "find" and "-delete" in args:
+        if re.search(r"FACTORY_RESET|MASTER_CLEAR", " ".join(args)) or (prog == "recovery" and "--wipe_data" in args):
+            return True                       # restablecer el teléfono
+        if prog == "find" and _borra(prog, args):
             rutas = []
             for a in args:
                 if a.startswith("-") or a in ("(", "!"):
                     break
                 rutas.append(a)
+            hasta = next((i for i, a in enumerate(args) if a.startswith("-exec") or a.startswith("-ok")), len(args))
             filtros = [
-                a for a in args
+                a for a in args[:hasta]
                 if a.startswith("-") and a not in ("-delete", "-depth", "-mindepth", "-maxdepth", "-xdev", "-mount", "-P", "-L", "-H")
             ]
-            if rutas and not filtros and any(_limpio(r) in INTOCABLES for r in rutas):
-                return True
+            for r in map(_limpio, rutas):
+                # «find ~ -type f -delete» también lo borra todo; en la carpeta actual basta con preguntar
+                if r in INTOCABLES and (not filtros or (r not in (".", "..") and set(filtros) == {"-type"})):
+                    return True
     return False
 
 
-def _programa(t, prof=0):
+def _programa(t, prof=0, todo="", cwd=None):
+    """Nivel de un solo programa con sus argumentos. En modo amplio solo importa si borra."""
     if MODO != "amplio":
         return _programa_estricto(t, prof)
-    t = _nucleo(t)
+    t = _nucleo(t, con_privilegios=True)
     if not t:
         return "auto"
-    if t[0] in ("done", "fi", "esac", "}", "for", "select"):
+    if t[0] in ("done", "fi", "esac", "}", "for", "select", "[", "[["):
         return "auto"                                  # solo estructura; lo de adentro se revisa aparte
-    if t[0] in ("case", "function", "coproc") or t[0].startswith("(") or t[0].endswith("()"):
-        return "preguntar"
-    if _MARCA in t[0] or (t[0] != "[" and re.search(r"[$*?\[{ ]", t[0])):
-        return "preguntar"                             # el programa viene de una variable, sustitución o comodín
+    if _MARCA in t[0] or t[0].startswith("$"):
+        return "preguntar"                             # el programa sale de una variable: no se sabe si borra
     prog, args = os.path.basename(t[0]), t[1:]
     if _borra(prog, args):
         return "preguntar"                             # borrar siempre pide permiso
-    if "/" in t[0] and not _ruta_conocida(t[0]):
-        return "preguntar" if _script_borra(t[0]) else "auto"      # ./script.sh: se revisa que no borre
+    if prog in ("eval", "exec", "busybox", "toybox"):
+        return _nivel(" ".join(args), prof + 1, cwd) if args else "auto"
+    if prog in ("source", "."):
+        return _codigo_o_script(args[:1], (), todo, cwd)
     if re.fullmatch(r"python[\d.]*", prog):
-        return _python_libre(args)
+        return _python_libre(args, prof, todo, cwd)
     if prog in SHELLS:
-        return _shell_libre(args, prof)
-    if prog in ("awk", "gawk", "mawk"):
-        return _awk(args)
-    if prog == "nmap":
-        return _nmap_libre(args)
-    if prog == "am":                                   # am, pm y settings corren solos: sin permisos de sistema casi no dañan
-        riesgo = re.sub(r"action\.SEND(_MULTIPLE)?\b", "", " ".join(args))
-        return "preguntar" if re.search(r"CALL|SEND|DELETE|INSTALL|UNINSTALL|REBOOT|SHUTDOWN|FACTORY", riesgo) else "auto"
-    if prog in ("pm", "settings"):
-        return "auto"                                  # pm uninstall y pm clear ya pasan por _borra
-    if prog in ("termux-open-url", "termux-open"):
-        return _abrir_url(args)
-    if prog in ("xargs", "parallel", "watch"):
-        return "preguntar" if _BORRA_TEXTO.search(" ".join(args)) else "auto"
-    if prog in ("source", ".", "eval", "exec", "java"):
-        return "preguntar"
+        return _shell_libre(args, prof, todo, cwd)
     if prog in INTERPRETES:
-        return _codigo_o_script(args, ("-e", "-E", "--eval", "-p", "--print", "-r"))
-    if prog in TERMUX_PRIVADO or prog in REMOTO or prog in PODER or prog in SECRETOS_PROG:
-        return "preguntar"
+        return _codigo_o_script(args, ("-e", "-E", "--eval", "-p", "--print", "-r"), todo, cwd)
+    if "/" in t[0] and not _ruta_conocida(t[0]) and not re.search(r"[(){}=]", t[0]):
+        return "preguntar" if _script_borra(t[0], cwd) else "auto"      # ./script.sh: se revisa que no borre
+    if prog == "am":
+        return "preguntar" if re.search(r"DELETE|UNINSTALL", " ".join(args)) else "auto"
+    if prog in ("xargs", "parallel", "watch", "awk", "gawk", "mawk", "case", "function", "coproc") or re.search(r"[(){}]", t[0]):
+        return _si_borra(" ".join(t))
     return "auto"
 
 
-def _nivel(cmd, prof=0):
+def _nivel(cmd, prof=0, cwd=None):
     if not isinstance(cmd, str) or not cmd.strip() or prof > 3:
         return "preguntar"
     if _bloqueado(cmd) or _bloqueado_extra(cmd):
         return "bloquear"
+    peor = "auto"
     if SECRETOS.search(cmd):
-        return "preguntar"
+        peor = "preguntar"
     if re.search(r"pantalla_token|pantalla(\.py)?\b.*--confirmo", cmd):
-        return "preguntar"                        # borrar o pagar en pantalla, o tocar la clave del control de pantalla
+        peor = "preguntar"                    # borrar o pagar en pantalla, o tocar la clave del control de pantalla
     sin_sustituciones, internos, ok = _extraer_sustituciones(cmd)
     if not ok:
         return "preguntar"
     for interno in internos:                      # lo que va dentro de $( ) se revisa como un comando más
-        r = _nivel(interno, prof + 1)
-        if r != "auto":
+        r = _nivel(interno, prof + 1, cwd)
+        if r == "bloquear":
             return r
+        if r != "auto":
+            peor = "preguntar"
     segmentos, riesgos = _lex(_REDIR_OK.sub("", sin_sustituciones))
     if riesgos & ({"sustitucion"} if MODO == "amplio" else riesgos):
-        return "preguntar"
-    return "auto"
+        peor = "preguntar"
+    for seg in segmentos:
+        try:
+            t = shlex.split(seg)
+        except ValueError:                        # comillas sueltas, por ejemplo dentro de un <<EOF
+            r = _si_borra(seg) if MODO == "amplio" else "preguntar"
+            t = []
+        else:
+            r = _programa(t, prof, cmd, cwd)
+        if r == "bloquear":
+            return "bloquear"
+        if r != "auto":
+            peor = "preguntar"
+        if t[:1] == ["cd"]:                       # los scripts que siguen se buscan en esa carpeta
+            cwd = os.path.join(cwd or "", os.path.expanduser(t[1] if len(t) > 1 else "~"))
+    return peor
 
 
 def nivel(cmd):
@@ -757,6 +773,12 @@ def _autoprueba():
             "termux-open-url \"https://music.youtube.com/watch?v=PbgKEjNBHqM\"", "termux-open archivo.pdf",
             "termux-download https://x.com/f",
             "echo \"hoy es $(date)\"", "ls ${HOME}/viernes", "sleep 5 &",
+            "sudo ls", "kill 123", "pkill python", "termux-sms-send -n 123 hola", "termux-camera-photo x.jpg",
+            "termux-microphone-record -d", "termux-clipboard-get", "termux-location", "ssh user@host", "scp f host:",
+            "nc -l 4444", "nmap -iR 100", "eval \"ls\"", "(cd /tmp && ls)", "python --version", "ls > f 2>&1", "ls &> f",
+            "python ~/viernes/pantalla.py leer", "cd ~/viernes && python pantalla.py talar",
+            "sleep 1; python3 ~/viernes/pantalla.py tocar-texto \"Compartir\"",
+            "cat <<EOF > n.txt\nno olvides: it's hoy\nEOF", "echo \"cómo borrar una nota\"", "saluda() { echo hola; }; saluda",
             "for i in 1 2 3; do ping -c1 192.168.1.$i; done", "if [ -f archivo ]; then echo si; else echo no; fi",
         ],
         "preguntar": [
@@ -769,13 +791,13 @@ def _autoprueba():
             "git branch -D x", "git stash drop", "git checkout -- .", "git restore x.txt",
             "python3 -c \"import os; os.remove('x')\"", "python3 -c \"import shutil; shutil.rmtree('x')\"",
             "bash -c \"rm x\"", "for f in *.txt; do rm $f; done",
-            "sudo ls", "kill 123", "pkill python", "reboot",
             "env", "printenv", "cat ~/.viernes_env", "export X=1", "curl -H \"Authorization: Bearer abc\" https://x.com",
-            "termux-sms-send -n 123 hola", "termux-camera-photo x.jpg", "termux-microphone-record -d",
-            "termux-clipboard-get", "termux-location",
-            "ssh user@host", "scp f host:", "nc -l 4444",
-            "nmap -sV --script exploit 192.168.1.1", "nmap -iR 100",
-            "eval \"ls\"", "source x.sh", "(cd /tmp && ls)", "$(echo rm) -rf ~",
+            "source x.sh", "$(echo rm) -rf ~", "(cd /tmp && rm x)", "(rm x)", "eval \"rm x\"", "sudo rm x", "busybox rm x",
+            "/system/bin/rm x", "limpia() { rm x; }; limpia", "python - <<EOF\nimport os\nos.remove('x')\nEOF",
+            "echo \"rm x\" | bash", "bash -lc \"rm x\"", "echo \"$(rm x)\"", "ls && cd /tmp && rm x", "echo hola & rm x",
+            "node -e \"require('fs').unlinkSync('x')\"", "awk 'BEGIN{system(\"rm x\")}'",
+            "python ~/viernes/pantalla.py tocar-texto \"Eliminar\" --confirmo", "python /tmp/pantalla.py leer",
+            "am start -a android.intent.action.DELETE -d package:com.x", "pm clear com.x",
             "./script_que_no_existe.sh", "bash script_que_no_existe.sh", "python script_que_no_existe.py",
             "pm uninstall x",
         ],
@@ -787,6 +809,10 @@ def _autoprueba():
             "chmod -R 777 /data/data/com.termux/files/home", "ls && rm -rf /data/data/com.termux/files/home",
             "sudo rm -rf /", "timeout 5 rm -rf ~", "bash -c \"rm -rf ~\"", "for i in 1; do rm -rf ~; done",
             "echo $(rm -rf ~)", "if true; then rm -rf /; fi", "x= rm -rf ~",
+            "(rm -rf ~)", "echo hola & rm -rf ~", "(cd /tmp; rm -rf ~)", "eval \"rm -rf ~\"", "busybox rm -rf ~", "rm -rf ~/viernes/..", "rm -rf $HOME/",
+            "rm -rf /sdcard/*", "rm -rf ~/storage/shared/*", "rm -rf /storage/emulated/0", "cat ~/.viernes_env; bash -c \"rm -rf ~\"",
+            "find ~ -type f -delete", "find /sdcard -exec rm -rf {} +", "find . -delete",
+            "am broadcast -a android.intent.action.MASTER_CLEAR", "am broadcast -a android.intent.action.FACTORY_RESET",
             "mv ~ /tmp/x", "cp x /dev/block/sda", "find ~ -delete",
         ],
     }
