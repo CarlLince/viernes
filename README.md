@@ -46,6 +46,15 @@ Comprueba que la clave y los modelos funcionan (no ejecuta ningún comando):
 ## Uso
     python viernes.py
 
+### Chat escrito, sin voz
+
+    viernes --chat
+
+Abre un chat en el navegador del celular. Usa el mismo agente, pero escribe en vez de hablar y guarda las conversaciones en `~/.viernes/chats`. Deja Termux abierto mientras lo usas y ciérralo con Ctrl+C.
+
+- Solo funciona en el propio celular y con una clave que se crea sola. Para entrar, usa siempre `viernes --chat`.
+- Por ahora el chat no puede pedir permiso: los comandos que lo necesitan (borrar, tocar claves) no se ejecutan y te avisa.
+
 ## Seguridad
 Viernes ejecuta comandos en tu teléfono y solo pregunta antes de borrar o de tocar claves: lee cada confirmación antes de aceptar. Los audios temporales se borran al salir. Úsalo bajo tu propia responsabilidad.
 

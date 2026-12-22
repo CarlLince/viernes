@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#05090d">
+<title>Viernes</title>
+<style>
+:root{
+  color-scheme:dark;
+  --fondo:#05090d; --capa:#0c141b; --capa2:#14202a; --linea:#1d2c38;
+  --texto:#dceaf2; --suave:#8aa2b1; --acento:#4cc4ff; --espera:#ffb04c; --error:#ff8a80;
+  --tono:var(--acento);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{
+  height:100dvh;display:flex;flex-direction:column;background:var(--fondo);color:var(--texto);
+  font:16px/1.5 system-ui,sans-serif;overflow:hidden;
+}
+body.ocupado{--tono:var(--espera)}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border-radius:10px}
+:focus-visible{outline:2px solid var(--acento);outline-offset:2px}
+
+header{
+  display:flex;align-items:center;gap:10px;flex:none;
+  padding:calc(8px + env(safe-area-inset-top)) 8px 8px;border-bottom:1px solid var(--linea);
+}
+header button{width:44px;height:44px;flex:none;display:grid;place-items:center;color:var(--suave)}
+header button svg{width:22px;height:22px}
+.orbe{
+  width:26px;height:26px;border-radius:50%;flex:none;border:1.5px dashed var(--tono);position:relative;
+  transition:border-color .4s;
+}
+.orbe::after{
+  content:"";position:absolute;inset:5px;border-radius:50%;background:var(--tono);
+  box-shadow:0 0 12px var(--tono);transition:background .4s,box-shadow .4s;
+}
+.ocupado .orbe{animation:girar 2.4s linear infinite}
+@keyframes girar{to{transform:rotate(1turn)}}
+#titulo{flex:1;min-width:0;margin:0;font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px}
+#hilo{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.m{overflow-wrap:anywhere;min-width:0}
+.usuario{align-self:flex-end;max-width:85%;background:var(--capa2);padding:9px 14px;border-radius:18px 18px 5px 18px;white-space:pre-wrap}
+.viernes{align-self:stretch}
+.aviso{align-self:stretch;color:var(--suave);font-size:14px;padding-left:12px;border-left:2px solid var(--espera)}
+.m p{margin:0 0 .6em}
+.m p:last-child,.m ul:last-child,.m ol:last-child,.m pre:last-child{margin-bottom:0}
+.m ul,.m ol{margin:0 0 .6em;padding-left:1.4em}
+.m h3{margin:.4em 0 .3em;font-size:16px}
+code{font:.88em ui-monospace,"Roboto Mono",monospace;background:var(--capa2);padding:.1em .35em;border-radius:5px}
+pre{margin:0 0 .6em;padding:12px;background:var(--capa);border:1px solid var(--linea);border-radius:10px;overflow-x:auto}
+pre code{background:none;padding:0;white-space:pre;overflow-wrap:normal}
+.m a{color:var(--acento)}
+#espera{color:var(--espera);font-size:14px}
+
+#vacio{max-width:720px;margin:12vh auto 0;color:var(--suave)}
+#vacio h2{margin:0 0 6px;color:var(--texto);font-size:24px;line-height:1.25;text-wrap:balance}
+#vacio p{margin:0}
+
+#error{flex:none;color:var(--error);font-size:14px;padding:0 16px 8px;max-width:752px;width:100%;margin:0 auto}
+form{flex:none;border-top:1px solid var(--linea);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+.caja{max-width:720px;margin:0 auto;display:flex;align-items:flex-end;gap:8px}
+textarea{
+  flex:1;min-width:0;resize:none;font:inherit;color:inherit;background:var(--capa);
+  border:1px solid var(--linea);border-radius:22px;padding:10px 16px;max-height:40dvh;
+}
+textarea::placeholder{color:var(--suave)}
+textarea:focus{outline:none;border-color:var(--acento)}
+#enviar{width:46px;height:46px;flex:none;border-radius:50%;background:var(--acento);color:#00131f;display:grid;place-items:center}
+#enviar svg{width:22px;height:22px}
+#enviar:disabled{background:var(--capa2);color:var(--suave);cursor:default}
+
+dialog{
+  margin:0;height:100dvh;max-height:none;width:min(320px,86vw);border:0;border-right:1px solid var(--linea);
+  background:var(--capa);color:inherit;padding:calc(12px + env(safe-area-inset-top)) 10px 12px;
+}
+dialog[open]{display:flex;flex-direction:column;gap:8px}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+#nuevo2{min-height:46px;text-align:left;padding:0 12px;background:var(--capa2);font-weight:600}
+#lista{list-style:none;margin:0;padding:0;overflow-y:auto;flex:1}
+#lista li{display:flex;align-items:center}
+#lista .abrir{flex:1;min-width:0;min-height:46px;text-align:left;padding:0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lista .actual{background:var(--capa2)}
+#lista .borrar{min-height:44px;min-width:44px;padding:0 10px;color:var(--suave);font-size:14px;flex:none}
+#lista .seguro{color:var(--error);font-weight:600}
+#lista .nada{padding:12px;color:var(--suave)}
+@media (prefers-reduced-motion:reduce){.ocupado .orbe{animation:none}}
+</style>
+</head>
+<body>
+<header>
+  <button id="menu" type="button" aria-label="Conversaciones"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
+  <span class="orbe" aria-hidden="true"></span>
+  <h1 id="titulo">Viernes</h1>
+  <button id="nuevo" type="button" aria-label="Conversación nueva"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+</header>
+
+<main id="zona">
+  <div id="vacio"><h2 id="saludo">¿Qué necesitas, jefe?</h2><p id="ayuda">Escríbelo y lo hago en tu celular, sin hablar.</p></div>
+  <div id="hilo" role="log" aria-live="polite"></div>
+</main>
+
+<div id="error" role="alert" hidden></div>
+<form id="forma">
+  <div class="caja">
+    <textarea id="texto" rows="1" maxlength="20000" placeholder="Escribe a Viernes" aria-label="Mensaje"></textarea>
+    <button id="enviar" type="submit" aria-label="Enviar" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+  </div>
+</form>
+
+<dialog id="cajon" aria-label="Conversaciones">
+  <button id="nuevo2" type="button">Conversación nueva</button>
+  <ul id="lista"></ul>
+</dialog>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const memoria = {
+  leer(k){ try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  poner(k, v){ try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} },
+};
+
+// La clave llega detrás de # una sola vez; se guarda y se quita de la dirección.
+let clave = memoria.leer('clave');
+const nueva = new URLSearchParams(location.hash.slice(1)).get('clave');
+if (nueva) { clave = nueva; memoria.poner('clave', clave); }
+if (location.hash) history.replaceState(null, '', location.pathname);
+
+let actual = '';        // id de la conversación abierta ('' = nueva)
+let vistos = 0;         // mensajes ya dibujados
+let ocupado = false;
+let vuelta = 0;         // cambia al abrir otra conversación: descarta respuestas viejas
+let reloj = null;
+
+async function api(metodo, ruta, cuerpo){
+  let r;
+  try {
+    r = await fetch('/api' + ruta, {
+      method: metodo, cache: 'no-store',
+      headers: { 'X-Viernes-Clave': clave, ...(cuerpo && { 'Content-Type': 'application/json' }) },
+      body: cuerpo && JSON.stringify(cuerpo),
+    });
+  } catch {
+    throw Object.assign(new Error('No encuentro a Viernes. Ábrelo en Termux con: viernes --chat'), { codigo: 0 });
+  }
+  const datos = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(datos.error || 'Viernes respondió con un error.'), { codigo: r.status });
+  return datos;
+}
+
+function error(texto){ $('error').textContent = texto || ''; $('error').hidden = !texto; }
+
+// ---- texto con formato sencillo, siempre como nodos (nunca como HTML)
+function enLinea(destino, texto){
+  const patron = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|(https?:\/\/[^\s<>()"'`]+[^\s<>()"'`.,;:!?])/g;
+  let fin = 0;
+  for (const m of texto.matchAll(patron)) {
+    destino.append(texto.slice(fin, m.index));
+    let n;
+    if (m[1]) { n = document.createElement('code'); n.textContent = m[1]; }
+    else if (m[2]) { n = document.createElement('strong'); n.textContent = m[2]; }
+    else { n = document.createElement('a'); n.href = n.textContent = m[3]; n.target = '_blank'; n.rel = 'noopener noreferrer'; }
+    destino.append(n);
+    fin = m.index + m[0].length;
+  }
+  destino.append(texto.slice(fin));
+}
+function conFormato(destino, texto){
+  let parrafo = null, lista = null, codigo = null;
+  for (const linea of texto.split('\n')) {
+    if (/^\s*```/.test(linea)) {
+      if (codigo) { codigo = null; }
+      else { const pre = document.createElement('pre'); codigo = document.createElement('code'); pre.append(codigo); destino.append(pre); }
+      parrafo = lista = null;
+      continue;
+    }
+    if (codigo) { codigo.append((codigo.childNodes.length ? '\n' : '') + linea); continue; }
+    const punto = linea.match(/^\s*(?:([-*•])|(\d+)[.)])\s+(.*)/), titulo = linea.match(/^#{1,6}\s+(.*)/);
+    if (punto) {
+      const tipo = punto[1] ? 'UL' : 'OL';
+      if (!lista || lista.tagName !== tipo) {
+        lista = document.createElement(tipo);
+        if (punto[2]) lista.start = +punto[2];
+        destino.append(lista);
+      }
+      const li = document.createElement('li'); enLinea(li, punto[3]); lista.append(li); parrafo = null;
+    } else if (titulo) {
+      const h = document.createElement('h3'); enLinea(h, titulo[1]); destino.append(h); parrafo = lista = null;
+    } else if (!linea.trim()) {
+      parrafo = null;
+    } else {
+      lista = null;
+      if (parrafo) parrafo.append(document.createElement('br'));
+      else { parrafo = document.createElement('p'); destino.append(parrafo); }
+      enLinea(parrafo, linea);
+    }
+  }
+}
+function burbuja(m){
+  const d = document.createElement('div');
+  d.className = 'm ' + (['usuario', 'viernes'].includes(m.rol) ? m.rol : 'aviso');
+  if (m.rol === 'usuario') d.textContent = m.texto; else conFormato(d, m.texto);
+  return d;
+}
+
+// ---- estado de la pantalla
+function abajo(){ $('zona').scrollTop = $('zona').scrollHeight; }
+function pintar(mensajes){
+  const z = $('zona'), pegado = z.scrollHeight - z.scrollTop - z.clientHeight < 90;
+  $('espera')?.remove();
+  for (const m of mensajes) $('hilo').append(burbuja(m));
+  if (ocupado) {
+    const e = document.createElement('div'); e.id = 'espera'; e.textContent = 'Trabajando…'; $('hilo').append(e);
+  }
+  $('vacio').hidden = $('hilo').childElementCount > 0;
+  document.body.classList.toggle('ocupado', ocupado);
+  $('enviar').disabled = ocupado || !clave || !$('texto').value.trim();
+  if (pegado) abajo();
+}
+function limpiar(id){
+  vuelta++; clearTimeout(reloj);
+  actual = id; vistos = 0; ocupado = false;
+  memoria.poner('actual', id);
+  $('hilo').replaceChildren(); $('titulo').textContent = 'Viernes';
+  error(''); pintar([]);
+}
+async function actualizar(){
+  clearTimeout(reloj);
+  if (!actual) return;
+  const mia = vuelta;
+  let espera = 1000;
+  try {
+    const c = await api('GET', `/chats/${actual}?desde=${vistos}`);
+    if (mia !== vuelta) return;
+    vistos = c.total; ocupado = c.ocupado; $('titulo').textContent = c.titulo;
+    error(''); pintar(c.mensajes);
+  } catch (e) {
+    if (mia !== vuelta) return;
+    if (e.codigo === 404) { limpiar(''); return; }
+    error(e.message); espera = 4000;
+    if (e.codigo === 401) return;
+    if (!ocupado) return;
+  }
+  if (ocupado && !document.hidden) reloj = setTimeout(actualizar, espera);
+}
+async function abrir(id){ limpiar(id); await actualizar(); abajo(); }
+
+async function enviar(){
+  const caja = $('texto'), texto = caja.value.trim();
+  if (!texto || ocupado) return;
+  const mia = vuelta;
+  error(''); ocupado = true; $('enviar').disabled = true;
+  try {
+    const r = await api('POST', '/mensajes', { id: actual, texto });
+    if (mia !== vuelta) return;
+    caja.value = ''; medir();
+    actual = r.id; memoria.poner('actual', actual);
+    await actualizar(); abajo();
+  } catch (e) {
+    if (mia !== vuelta) return;
+    ocupado = false; pintar([]); error(e.message);
+  }
+}
+function medir(){
+  const c = $('texto'); c.style.height = 'auto'; c.style.height = c.scrollHeight + 2 + 'px';
+  $('enviar').disabled = ocupado || !clave || !c.value.trim();
+}
+
+// ---- lista de conversaciones
+async function mostrarLista(){
+  $('cajon').open || $('cajon').showModal();
+  let chats;
+  try { ({ chats } = await api('GET', '/chats')); }
+  catch (e) { $('cajon').close(); error(e.message); return; }
+  $('lista').replaceChildren(...chats.map(c => {
+    const li = document.createElement('li'), a = document.createElement('button'), b = document.createElement('button');
+    a.type = b.type = 'button';
+    a.className = 'abrir' + (c.id === actual ? ' actual' : ''); a.textContent = c.titulo;
+    a.onclick = () => { $('cajon').close(); abrir(c.id); };
+    b.className = 'borrar'; b.textContent = 'Borrar'; b.setAttribute('aria-label', 'Borrar ' + c.titulo);
+    b.onclick = async () => {
+      if (!b.classList.contains('seguro')) {
+        b.classList.add('seguro'); b.textContent = '¿Seguro?'; b.setAttribute('aria-label', 'Confirmar: borrar ' + c.titulo);
+        setTimeout(() => { b.classList.remove('seguro'); b.textContent = 'Borrar'; }, 4000);
+        return;
+      }
+      try { await api('DELETE', '/chats/' + c.id); if (c.id === actual) limpiar(''); mostrarLista(); }
+      catch (e) { $('cajon').close(); error(e.message); }
+    };
+    li.append(a, b); return li;
+  }));
+  if (!chats.length) {
+    const li = document.createElement('li'); li.className = 'nada'; li.textContent = 'Aún no hay conversaciones.'; $('lista').append(li);
+  }
+}
+
+$('forma').addEventListener('submit', e => { e.preventDefault(); enviar(); });
+$('texto').addEventListener('input', medir);
+$('texto').addEventListener('keydown', e => {
+  // Con teclado físico, Enter envía; en el teclado táctil hace un salto de línea.
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) { e.preventDefault(); enviar(); }
+});
+$('menu').onclick = mostrarLista;
+$('nuevo').onclick = () => { limpiar(''); $('texto').focus(); };
+$('nuevo2').onclick = () => { $('cajon').close(); limpiar(''); $('texto').focus(); };
+$('cajon').addEventListener('click', e => { if (e.target === $('cajon')) $('cajon').close(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) actualizar(); });
+
+if (!clave) {
+  $('saludo').textContent = 'Abre el chat desde Termux';
+  $('ayuda').textContent = 'Escribe viernes --chat y esta página se abrirá con tu clave.';
+  $('texto').disabled = true;
+} else if (memoria.leer('actual')) abrir(memoria.leer('actual'));
+</script>
+</body>
+</html>

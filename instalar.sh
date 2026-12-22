@@ -142,7 +142,7 @@ fi
 # 10) Revisión rápida del código y de las reglas de seguridad
 echo
 echo "== Revisando Viernes =="
-( cd "$DIR" && python -m py_compile viernes.py cara.py notas.py vad.py seguridad.py pantalla.py ) \
+( cd "$DIR" && python -m py_compile viernes.py cara.py notas.py vad.py seguridad.py pantalla.py chat.py ) \
   && echo "Código sin errores de sintaxis" || echo "AVISO: algún archivo de Viernes tiene errores de sintaxis (mira el mensaje de arriba)."
 ( cd "$DIR" && python seguridad.py | tail -n 1 ) || echo "AVISO: la autoprueba de seguridad.py falló."
 
@@ -188,6 +188,7 @@ fi
 cat <<'FIN'
 
 Listo. Para usar Viernes en la terminal escribe:  viernes
+Para chatear por escrito, sin voz:                viernes --chat
 
 Falta, a mano (5 minutos):
  1) Ajustes > Apps > Termux:API > Permisos > Micrófono.

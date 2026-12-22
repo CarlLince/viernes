@@ -498,7 +498,7 @@ DESINSTALAR = {
 }
 # Archivos del propio Viernes: tienen código que borra (sus temporales), pero son de confianza.
 _DIR_VIERNES = os.path.dirname(os.path.abspath(__file__))
-_PROPIOS = {"pantalla.py", "viernes.py", "cara.py", "notas.py", "vad.py", "seguridad.py"}
+_PROPIOS = {"pantalla.py", "viernes.py", "cara.py", "notas.py", "vad.py", "seguridad.py", "chat.py"}
 _DEV_SEGUROS = {
     "/dev/null", "/dev/tty", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/zero", "/dev/urandom", "/dev/random",
 }
