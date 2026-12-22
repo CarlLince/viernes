@@ -188,7 +188,7 @@ fi
 cat <<'FIN'
 
 Listo. Para usar Viernes en la terminal escribe:  viernes
-Para chatear por escrito, sin voz:                viernes --chat
+Para chatear por escrito:                         viernes --chat
 
 Falta, a mano (5 minutos):
  1) Ajustes > Apps > Termux:API > Permisos > Micrófono.

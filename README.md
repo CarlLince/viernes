@@ -46,11 +46,18 @@ Comprueba que la clave y los modelos funcionan (no ejecuta ningún comando):
 ## Uso
     python viernes.py
 
-### Chat escrito, sin voz
+### Chat escrito
 
     viernes --chat
 
-Abre un chat en el navegador del celular. Usa el mismo agente, pero escribe en vez de hablar y guarda las conversaciones en `~/.viernes/chats`. Deja Termux abierto mientras lo usas y ciérralo con Ctrl+C.
+Abre un chat en la app Viernes Escucha o, si no está vinculada, en el navegador del celular. Usa el mismo agente, pero escribe en vez de hablar y guarda las conversaciones en `~/.viernes/chats`. Deja Termux abierto mientras lo usas y ciérralo con Ctrl+C.
+
+Con [Viernes Escucha](https://github.com/CarlLince/viernes-escucha) vinculada («Vincular pantalla con Termux»), además:
+
+- **Notificación:** mientras el chat esté abierto puedes responderle desde cualquier app, sin volver al chat.
+- **Voz:** «Activar voz» en la notificación, o el altavoz del chat, hace que lea sus respuestas. Empieza apagada y recuerda tu elección.
+- **Despertarlo:** di «viernes», sin aplausos, espera el pitido y habla. Sigue la conversación hasta que te quedes callado o digas «adiós». Con la voz apagada te escucha igual, pero contesta por escrito.
+- **«No oírme»** suelta el micrófono. Oír todo el tiempo gasta algo más de batería.
 
 - Solo funciona en el propio celular y con una clave que se crea sola. Para entrar, usa siempre `viernes --chat`.
 - Por ahora el chat no puede pedir permiso: los comandos que lo necesitan (borrar, tocar claves) no se ejecutan y te avisa.

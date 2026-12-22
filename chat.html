@@ -9,7 +9,7 @@
 :root{
   color-scheme:dark;
   --fondo:#05090d; --capa:#0c141b; --capa2:#14202a; --linea:#1d2c38;
-  --texto:#dceaf2; --suave:#8aa2b1; --acento:#4cc4ff; --espera:#ffb04c; --error:#ff8a80;
+  --texto:#dceaf2; --suave:#8aa2b1; --acento:#4cc4ff; --espera:#ffb04c; --oye:#3ddc97; --error:#ff8a80;
   --tono:var(--acento);
 }
 *{box-sizing:border-box}
@@ -20,6 +20,7 @@ body{
   font:16px/1.5 system-ui,sans-serif;overflow:hidden;
 }
 body.ocupado{--tono:var(--espera)}
+body.escuchando{--tono:var(--oye)}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border-radius:10px}
 :focus-visible{outline:2px solid var(--acento);outline-offset:2px}
 
@@ -29,6 +30,8 @@ header{
 }
 header button{width:44px;height:44px;flex:none;display:grid;place-items:center;color:var(--suave)}
 header button svg{width:22px;height:22px}
+#voz[aria-pressed=true]{color:var(--acento)}
+#voz[aria-pressed=true] .no,#voz[aria-pressed=false] .si{display:none}
 .orbe{
   width:26px;height:26px;border-radius:50%;flex:none;border:1.5px dashed var(--tono);position:relative;
   transition:border-color .4s;
@@ -55,7 +58,7 @@ code{font:.88em ui-monospace,"Roboto Mono",monospace;background:var(--capa2);pad
 pre{margin:0 0 .6em;padding:12px;background:var(--capa);border:1px solid var(--linea);border-radius:10px;overflow-x:auto}
 pre code{background:none;padding:0;white-space:pre;overflow-wrap:normal}
 .m a{color:var(--acento)}
-#espera{color:var(--espera);font-size:14px}
+#espera{color:var(--tono);font-size:14px}
 
 #vacio{max-width:720px;margin:12vh auto 0;color:var(--suave)}
 #vacio h2{margin:0 0 6px;color:var(--texto);font-size:24px;line-height:1.25;text-wrap:balance}
@@ -96,11 +99,12 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
   <button id="menu" type="button" aria-label="Conversaciones"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
   <span class="orbe" aria-hidden="true"></span>
   <h1 id="titulo">Viernes</h1>
+  <button id="voz" type="button" aria-label="Voz de Viernes" aria-pressed="false" title="Voz de Viernes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="si" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/><path class="no" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
   <button id="nuevo" type="button" aria-label="Conversación nueva"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
 </header>
 
 <main id="zona">
-  <div id="vacio"><h2 id="saludo">¿Qué necesitas, jefe?</h2><p id="ayuda">Escríbelo y lo hago en tu celular, sin hablar.</p></div>
+  <div id="vacio"><h2 id="saludo">¿Qué necesitas, jefe?</h2><p id="ayuda">Escríbelo y lo hago en tu celular.</p></div>
   <div id="hilo" role="log" aria-live="polite"></div>
 </main>
 
@@ -127,8 +131,9 @@ const memoria = {
 
 // La clave llega detrás de # una sola vez; se guarda y se quita de la dirección.
 let clave = memoria.leer('clave');
-const nueva = new URLSearchParams(location.hash.slice(1)).get('clave');
-if (nueva) { clave = nueva; memoria.poner('clave', clave); }
+const entrada = new URLSearchParams(location.hash.slice(1));
+if (entrada.get('clave')) { clave = entrada.get('clave'); memoria.poner('clave', clave); }
+if (entrada.get('id')) memoria.poner('actual', entrada.get('id'));  // la app abre la de la notificación
 if (location.hash) history.replaceState(null, '', location.pathname);
 
 let actual = '';        // id de la conversación abierta ('' = nueva)
@@ -136,6 +141,9 @@ let vistos = 0;         // mensajes ya dibujados
 let ocupado = false;
 let vuelta = 0;         // cambia al abrir otra conversación: descarta respuestas viejas
 let reloj = null;
+let escuchando = false; // Viernes está oyendo una orden por voz
+let version = -1;       // último estado recibido
+let siguiendo = false;
 
 async function api(metodo, ruta, cuerpo){
   let r;
@@ -214,8 +222,10 @@ function pintar(mensajes){
   const z = $('zona'), pegado = z.scrollHeight - z.scrollTop - z.clientHeight < 90;
   $('espera')?.remove();
   for (const m of mensajes) $('hilo').append(burbuja(m));
-  if (ocupado) {
-    const e = document.createElement('div'); e.id = 'espera'; e.textContent = 'Trabajando…'; $('hilo').append(e);
+  document.body.classList.toggle('escuchando', escuchando);
+  if (ocupado || escuchando) {
+    const e = document.createElement('div'); e.id = 'espera';
+    e.textContent = escuchando ? 'Te escucho…' : 'Trabajando…'; $('hilo').append(e);
   }
   $('vacio').hidden = $('hilo').childElementCount > 0;
   document.body.classList.toggle('ocupado', ocupado);
@@ -249,6 +259,31 @@ async function actualizar(){
   if (ocupado && !document.hidden) reloj = setTimeout(actualizar, espera);
 }
 async function abrir(id){ limpiar(id); await actualizar(); abajo(); }
+
+// Espera cambios hechos fuera de esta página: la voz o una respuesta desde la notificación.
+async function seguir(){
+  if (siguiendo || !clave) return;
+  siguiendo = true;
+  while (!document.hidden) {
+    let e;
+    try { e = await api('GET', `/estado?version=${version}&espera=25`); }
+    catch (x) { if (x.codigo === 401) break; await new Promise(r => setTimeout(r, 4000)); continue; }
+    if (e.version === version) continue;
+    version = e.version;
+    $('voz').setAttribute('aria-pressed', e.voz);
+    const oia = escuchando;
+    escuchando = e.fase === 'escuchando';
+    if (e.sesion && e.id && e.id !== actual && !$('texto').value.trim()) await abrir(e.id);
+    else if (e.id === actual && !ocupado) await actualizar();
+    if (oia !== escuchando) { pintar([]); abajo(); }
+  }
+  siguiendo = false;
+}
+async function cambiarVoz(){
+  const activa = $('voz').getAttribute('aria-pressed') !== 'true';
+  try { await api('POST', '/voz', { activa }); $('voz').setAttribute('aria-pressed', activa); error(''); }
+  catch (e) { error(e.message); }
+}
 
 async function enviar(){
   const caja = $('texto'), texto = caja.value.trim();
@@ -306,16 +341,20 @@ $('texto').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) { e.preventDefault(); enviar(); }
 });
 $('menu').onclick = mostrarLista;
+$('voz').onclick = cambiarVoz;
 $('nuevo').onclick = () => { limpiar(''); $('texto').focus(); };
 $('nuevo2').onclick = () => { $('cajon').close(); limpiar(''); $('texto').focus(); };
 $('cajon').addEventListener('click', e => { if (e.target === $('cajon')) $('cajon').close(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) actualizar(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { actualizar(); seguir(); } });
 
 if (!clave) {
   $('saludo').textContent = 'Abre el chat desde Termux';
   $('ayuda').textContent = 'Escribe viernes --chat y esta página se abrirá con tu clave.';
   $('texto').disabled = true;
-} else if (memoria.leer('actual')) abrir(memoria.leer('actual'));
+} else {
+  if (memoria.leer('actual')) abrir(memoria.leer('actual'));
+  seguir();
+}
 </script>
 </body>
 </html>

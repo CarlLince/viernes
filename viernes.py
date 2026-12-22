@@ -52,6 +52,8 @@ def _intentar_despertar_existente():
             respuesta = s.recv(1024).decode("utf-8", "ignore")
             log_evento(f"respuesta: {respuesta.strip()}")
             if respuesta.startswith("VIERNES-OK"):
+                if "chat" in respuesta:
+                    print("El chat de Viernes está abierto: te escucho ahí. Habla ahora.")
                 sys.exit(0)
     except (OSError, socket.timeout) as e:
         if isinstance(e, ConnectionRefusedError) or (isinstance(e, OSError) and e.errno in (111, 61)):
@@ -59,7 +61,7 @@ def _intentar_despertar_existente():
         else:
             log_evento(f"error: {e}")
 
-if not any(a.startswith(("--probar", "--chat")) for a in sys.argv[1:]):
+if not any(a.startswith(("--probar", "--chat", "--texto")) for a in sys.argv[1:]):
     _intentar_despertar_existente()
 
 import base64
@@ -71,6 +73,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -200,7 +203,7 @@ Eres VIERNES, un asistente de voz y agente de terminal eficiente, educado y conc
 ENTORNO: Termux en Android, sin root ni sudo. Cada comando corre en un shell nuevo y sin teclado: usa solo comandos no interactivos (con -y cuando haga falta) y rutas absolutas, o encadena `cd ... && ...`. Para instalar paquetes usa `pkg install -y <paquete>`.
 
 QUÉ PUEDES HACER con la herramienta ejecutar_comando. Casi todo en el teléfono se logra con comandos de Termux: nunca digas que no puedes sin intentarlo antes.
-- Abrir una URL, o la app que la maneja: termux-open-url "<url>".
+- Abrir una URL, o la app que la maneja: termux-open-url "<url>". No muestra nada cuando funciona: código de salida 0 y salida vacía significan que ya se abrió. No la repitas con am start ni digas que falló.
 - Reproducir una canción en YouTube Music, en dos comandos separados: 1) yt-dlp --no-warnings --print id "ytsearch1:<artista> <canción>" (devuelve el id del video) y 2) termux-open-url "https://music.youtube.com/watch?v=<id>". Si solo piden buscar: termux-open-url "https://music.youtube.com/search?q=<consulta con +>".
 - Abrir una app por su paquete: am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p <paquete>. Paquetes: YouTube Music com.google.android.apps.youtube.music, YouTube com.google.android.youtube, Spotify com.spotify.music, WhatsApp com.whatsapp, Chrome com.android.chrome, Maps com.google.android.apps.maps.
 - Controlar el teléfono con Termux:API: termux-volume, termux-brightness, termux-torch on|off, termux-vibrate, termux-notification, termux-battery-status, termux-wifi-connectioninfo, termux-clipboard-get, termux-clipboard-set, termux-media-player.
@@ -232,7 +235,7 @@ def cargar_prompt():
             texto_notas = f.read().strip()[:2000]
     except OSError:
         pass
-    base = PROMPT_SISTEMA + "\n" + (ESTILO_CHAT if SALIDA else ESTILO_VOZ)
+    base = PROMPT_SISTEMA + "\n" + (ESTILO_CHAT if SALIDA and not HABLADO else ESTILO_VOZ)
     if texto_notas:
         base += "\n\nNOTAS DEL USUARIO (úsalas cuando apliquen):\n" + texto_notas
     extra = notas.para_prompt()
@@ -290,6 +293,7 @@ MUDO = False
 # CONFIRMAR(comando, explicacion) decide los comandos que piden permiso.
 SALIDA = None
 CONFIRMAR = None
+HABLADO = False  # el chat lo activa cuando la orden llegó por voz y la respuesta se va a oír
 
 
 # ---------------------------------------------------------------------------
@@ -512,6 +516,8 @@ def correr_comando(comando):
     if salida.strip():
         print(salida.rstrip())
     resultado = {"codigo_salida": proceso.returncode, "salida": salida}
+    if proceso.returncode == 0 and not salida.strip():
+        resultado["nota"] = "Terminó bien. Este comando no muestra nada cuando funciona."
 
     # Detectar si el comando generó/devolvió una ruta de imagen para adjuntarla
     imagenes = []
@@ -561,11 +567,34 @@ def ejecutar_externo(comando, timeout=30):
 AVISADOS = set()  # motores de voz que ya avisaron que fallaron
 
 
+_reproductor = None  # mpv en marcha, para poder callarlo
+_callado = threading.Event()
+
+
 def reproducir_mp3(velocidad=1.0):
-    ejecutar_externo(
-        ["mpv", "--no-video", "--no-terminal", "--really-quiet", f"--speed={velocidad}", RUTA_MP3],
-        timeout=300,
-    )
+    global _reproductor
+    if _callado.is_set():
+        return
+    try:
+        _reproductor = subprocess.Popen(
+            ["mpv", "--no-video", "--no-terminal", "--really-quiet", f"--speed={velocidad}", RUTA_MP3],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        _reproductor.wait(timeout=300)
+    except subprocess.TimeoutExpired:
+        _reproductor.kill()
+    except OSError:
+        pass
+    finally:
+        _reproductor = None
+
+
+def callar():
+    """Corta lo que Viernes esté diciendo (la voz «android» no se puede cortar a la mitad)."""
+    _callado.set()
+    proceso = _reproductor
+    if proceso and proceso.poll() is None:
+        proceso.terminate()
 
 
 def hablar_android(texto):
@@ -631,8 +660,13 @@ def hablar(texto):
         SALIDA(texto)
         return
     cara.estado("hablando", texto)
-    if MUDO:
-        return
+    if not MUDO:
+        decir(texto)
+
+
+def decir(texto):
+    """Lee el texto en voz alta; si un motor falla, prueba con gTTS."""
+    _callado.clear()
     texto_voz = limpiar_texto(texto).lstrip("-").strip()
     if not texto_voz:
         return
@@ -1531,7 +1565,8 @@ def main():
     parser.add_argument("--mudo", action="store_true", help="no reproduce voz (solo muestra texto)")
     parser.add_argument("--probar-voz", action="store_true", help="dice una frase de prueba con la voz configurada y sale")
     parser.add_argument("--probar-modelos", action="store_true", help="comprueba la clave y cada modelo configurado y sale")
-    parser.add_argument("--chat", action="store_true", help="abre el chat escrito en el navegador, sin voz")
+    parser.add_argument("--chat", action="store_true", help="abre el chat escrito")
+    parser.add_argument("--sin-abrir", action="store_true", help="con --chat: lo deja listo sin abrir la página")
     args = parser.parse_args()
     MODO_TEXTO, MUDO = args.texto, args.mudo
 
@@ -1550,7 +1585,7 @@ def main():
         sys.exit(0 if probar_modelos(api_key) else 1)
 
     if args.chat:
-        sys.exit(0 if chat.iniciar(sys.modules[__name__], api_key) else 1)
+        sys.exit(0 if chat.iniciar(sys.modules[__name__], api_key, abrir=not args.sin_abrir) else 1)
 
     verificar_herramientas()
 
