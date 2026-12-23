@@ -175,10 +175,12 @@ class Motor:
         self.decision = None
         self.nota = ""  # aviso pasajero para la notificación
         self.app_vista = 0.0  # última vez que se conectó la app
-        self.por_decir = queue.Queue()
+        self.por_decir = queue.Queue()  # (cortes que había al pedirlo, texto)
+        self.cortes = 0  # al detener sube: lo pedido antes ya no se dice
         viernes.SALIDA = self._salida
         viernes.CONFIRMAR = self._confirmar
         viernes.ENVIAR = self._enviar_archivo
+        viernes.FRASES_FIJAS.add(SALUDO)
         viernes.elegir_modelo(self._leer_modelo())
         archivos.limpiar({a for c in recientes for a in self._archivos_de(cargar(c["id"]))})
         threading.Thread(target=self._hablar_en_orden, daemon=True).start()
@@ -203,7 +205,9 @@ class Motor:
                 self.cambio.wait_for(lambda: self.version != version, espera)
             chat = self.leer(self.ultimo) or {"id": "", "titulo": "", "mensajes": []}
             return {
-                "version": self.version, "fase": self._fase(), "permiso": self.permiso, "sesion": self.sesion, "voz": self.voz, "nota": self.nota,
+                "version": self.version, "fase": self._fase(), "permiso": self.permiso,
+                "sesion": self.sesion, "oye": self.sesion and not self.viernes.vad.CORTAR.is_set(),
+                "voz": self.voz, "nota": self.nota,
                 "ocupado": self.activo is not None, "app": time.time() - self.app_vista < 40,
                 "id": chat["id"], "titulo": chat["titulo"],
                 "mensajes": [{**m, "texto": m["texto"][:1000]} for m in chat["mensajes"][-6:]],
@@ -212,7 +216,8 @@ class Motor:
     # ---- modelo
     def _modelos_posibles(self):
         v = self.viernes
-        return modelos.catalogo(v.MODELOS, v.OPENROUTER_URL if v.OPENROUTER_KEY else None)
+        return modelos.catalogo(v.MODELOS, v.OPENROUTER_URL if v.OPENROUTER_KEY else None,
+                                v.VENICE_MODELO if v.VENICE_KEY else None)
 
     def _leer_modelo(self):
         try:
@@ -221,7 +226,9 @@ class Motor:
         except OSError:
             return ""
         v = self.viernes  # si ya no hay clave de ese proveedor, automático
-        return elegido if elegido in v.MODELOS or (elegido.startswith("openrouter:") and v.OPENROUTER_KEY) else ""
+        vale = (elegido in v.MODELOS or (elegido.startswith("openrouter:") and v.OPENROUTER_KEY)
+                or (elegido == v.VENICE_MODELO and v.VENICE_KEY))
+        return elegido if vale else ""
 
     def lista_modelos(self):
         return {"elegido": self.viernes.MODELO_ELEGIDO, "modelos": self._modelos_posibles()}
@@ -272,12 +279,15 @@ class Motor:
         except OSError as e:
             self.viernes.log_evento(f"no pude recordar la voz del chat: {e}")
 
+    def _decir(self, texto):
+        self.por_decir.put((self.cortes, texto))
+
     def _hablar_en_orden(self):
         while True:
-            texto = self.por_decir.get()
+            corte, texto = self.por_decir.get()
             try:
                 texto = para_voz(texto)
-                if self.voz and texto:
+                if self.voz and texto and corte == self.cortes:
                     self._poner(hablando=True)
                     self.viernes.decir(texto)
             except Exception as e:
@@ -287,19 +297,49 @@ class Motor:
                 self.por_decir.task_done()
 
     def despertar(self, saludo=False):
-        """Empieza a escuchar órdenes por voz. False si ya lo estaba haciendo.
+        """Lo llamaron: detiene en seco lo que esté haciendo y escucha órdenes. False si no cambió nada.
 
         Con `saludo` es el arranque normal de Viernes: voz encendida y conversación nueva.
         """
         with self.candado:
+            dormido = self.viernes.vad.CORTAR.is_set()
+            self.viernes.vad.CORTAR.clear()
+            detenida = self.detener(responder=True)
             if self.sesion:
-                return False
+                if dormido:
+                    self._poner()
+                return detenida or dormido
+            if not detenida and not saludo:
+                self._decir(self.viernes.FRASE_VUELTA)
             self._poner(sesion=True, nota="", **({"voz": True, "ultimo": ""} if saludo else {}))
         threading.Thread(target=self._saludar if saludo else self._conversar, daemon=True).start()
         return True
 
+    def dormir(self):
+        """Deja de atender órdenes por voz; la app sigue pendiente solo de la palabra «viernes»."""
+        with self.candado:
+            if self.sesion:
+                self.viernes.vad.CORTAR.set()
+                self._poner()
+
+    def detener(self, responder=False):
+        """Corta en seco la orden en marcha y lo que esté diciendo. False si no había ninguna orden."""
+        with self.candado:
+            en_marcha = self.activo is not None
+            if en_marcha:
+                self.viernes.detener()
+            elif self.hablando:
+                self.viernes.callar()
+            else:
+                return False
+            self.cortes += 1
+            if en_marcha and (responder or self.sesion):
+                self._decir(self.viernes.FRASE_DETENIDO)
+            self._poner()  # despierta a quien esperaba un permiso
+            return en_marcha
+
     def _saludar(self):
-        self.por_decir.put(SALUDO)
+        self._decir(SALUDO)
         self.por_decir.join()
         # La app tarda unos segundos en abrir el micrófono la primera vez.
         limite = time.time() + (12 if clave_app() else 0)
@@ -315,10 +355,9 @@ class Motor:
         """Oye una orden, la responde y vuelve a oír, hasta que nadie diga nada."""
         v, nota, fallos = self.viernes, "", 0
         try:
-            v.callar()
             self.por_decir.join()
             time.sleep(0.4)  # deja pasar el pitido de la app
-            while True:
+            while not v.vad.CORTAR.is_set():
                 self._poner(escuchando=True)
                 try:
                     texto = v.escuchar_voz(v.SEGUNDOS_GRABACION)
@@ -384,8 +423,8 @@ class Motor:
 
     def _salida(self, texto, tipo="viernes"):
         self._agregar(tipo, texto)
-        if tipo == "viernes" and self.voz:
-            self.por_decir.put(texto)
+        if tipo == "viernes" and self.voz and not self.viernes.CANCELADO.is_set():
+            self._decir(texto)
 
     def _confirmar(self, comando, explicacion):
         """Espera a que toquen Permitir o Rechazar, en el chat o en la notificación. Sin respuesta, no se ejecuta."""
@@ -394,10 +433,13 @@ class Motor:
                 "id": secrets.token_hex(8), "comando": comando, "explicacion": explicacion,
             })
             if self.voz:
-                self.por_decir.put("Necesito tu permiso, jefe. Tócalo en el chat o en la notificación.")
-            self.cambio.wait_for(lambda: self.decision is not None, ESPERA_PERMISO)
+                self._decir("Necesito tu permiso, jefe. Tócalo en el chat o en la notificación.")
+            cancelado = self.viernes.CANCELADO.is_set
+            self.cambio.wait_for(lambda: self.decision is not None or cancelado(), ESPERA_PERMISO)
             decision = self.decision
             self._poner(permiso=None, decision=None)
+            if cancelado():
+                return False
         que = {True: "Permitiste", False: "Rechazaste", None: "Nadie contestó, así que no ejecuté"}[decision]
         self._agregar("aviso", f"{que} `{comando}`")
         return decision is True
@@ -454,6 +496,7 @@ class Motor:
                     "mensajes": [],
                     "historial": [],
                 }
+            self.viernes.CANCELADO.clear()
             self.activo = chat
             try:
                 self._agregar("usuario", texto, **({"archivos": adjuntos} if adjuntos else {}))
@@ -668,7 +711,7 @@ class _Manejador(BaseHTTPRequestHandler):
         if accion:
             self._usar_archivo(*accion.groups())
             return
-        if self.path not in ("/api/mensajes", "/api/voz", "/api/cerrar", "/api/modelo", "/api/permiso"):
+        if self.path not in ("/api/mensajes", "/api/voz", "/api/cerrar", "/api/modelo", "/api/permiso", "/api/detener", "/api/oir"):
             self._responder(404, {"error": "No existe"})
             return
         try:
@@ -681,6 +724,15 @@ class _Manejador(BaseHTTPRequestHandler):
                     raise ValueError
                 motor.poner_voz(datos["activa"])
                 self._responder(200, {"voz": datos["activa"]})
+                return
+            if self.path == "/api/detener":
+                self._responder(200, {"detenido": motor.detener()})
+                return
+            if self.path == "/api/oir":
+                if not isinstance(datos["activa"], bool):
+                    raise ValueError
+                motor.despertar() if datos["activa"] else motor.dormir()
+                self._responder(200, {"ok": True})
                 return
             if self.path == "/api/modelo":
                 if not isinstance(datos["id"], str):

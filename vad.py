@@ -350,6 +350,8 @@ def _iniciar_grabacion(vivo, enc, maximo):
 import json
 import socket
 
+# Quien esté oyendo se detiene al activarla (como si nadie hubiera hablado).
+CORTAR = threading.Event()
 PUERTO_APP = int(os.environ.get("VIERNES_MIC_PUERTO", "47632"))
 CLAVE_APP = os.path.expanduser("~/.viernes/pantalla_token")
 ANTES_VOZ = 15            # cuadros (0.3 s) que se conservan antes de que empieces a hablar
@@ -415,6 +417,8 @@ def _grabar_con_app(ruta, maximo):
             return None
         pendiente = b""
         while not det.fin:
+            if CORTAR.is_set():
+                return {"voz": False, "segundos": round(det.t, 2), "razon": "cortado"}
             try:
                 trozo = s.recv(4096)
             except OSError:
@@ -504,6 +508,10 @@ def _grabar_hasta_silencio_termux(ruta, maximo=15.0):
     t_fin_det = t_grab
     try:
         while not det.fin:
+            if CORTAR.is_set():
+                det.empezo = False
+                razon = "cortado"
+                break
             if time.time() - t_grab >= maximo + 1.0:
                 det.fin = True
                 det.razon = "maximo"

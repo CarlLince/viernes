@@ -40,8 +40,19 @@ Comprueba que la clave y los modelos funcionan (no ejecuta ningún comando):
 - `openrouter/free` elige solo un modelo gratuito que acepte herramientas. Los modelos gratis tienen un límite diario (50 peticiones, o 1000 si has comprado al menos 10 créditos) y cada orden puede gastar varias.
 - Si eliges otros modelos, deben aceptar herramientas ([lista](https://openrouter.ai/models?supported_parameters=tools)).
 - Tus órdenes y la salida de los comandos pasan por OpenRouter y por quien sirva el modelo; algunos proveedores gratuitos pueden guardarlas. Revísalo en la configuración de privacidad de tu cuenta.
-- Por ahora estos modelos no reciben imágenes: ver capturas de pantalla sigue necesitando Gemini.
+- Las fotos y capturas solo las reciben los modelos que pueden verlas; el selector avisa cuáles no.
 - Cualquier otra API compatible con OpenAI se configura con `VIERNES_OPENAI_URL`, `VIERNES_OPENAI_KEY` y `VIERNES_OPENAI_MODELOS`.
+
+### Venice (opcional, de pago)
+
+Con una clave de [Venice](https://venice.ai/settings/api) aparece **Venice** en el selector de modelos: contesta con menos restricciones que otros y Viernes puede crear imágenes. Funciona por internet, así que no usa memoria del celular. Al crear la clave elige **Inference Only** y ponle un límite de gasto diario. Guárdala así (no se ve al pegarla):
+
+    read -rsp "Clave de Venice: " K && echo "export VENICE_API_KEY='$K'" >> ~/.viernes_env && chmod 600 ~/.viernes_env; unset K
+
+- Necesita saldo. En diciembre de 2026 el modelo de texto costaba 0.10 dólares por millón de tokens de entrada y 0.45 de salida, y cada imagen 0.01 ([precios](https://docs.venice.ai/pricing)).
+- Solo se gasta si eliges Venice en el chat o pides una imagen (máximo 4 por orden). Si es tu única clave, se usa siempre.
+- Las imágenes para adultos salen borrosas o no según el ajuste de tu clave en Venice.
+- Otros modelos: `VIERNES_VENICE_MODELO` (`venice-uncensored-1-2`) y `VIERNES_VENICE_IMAGEN` (`z-image-turbo`).
 
 ## Uso
     viernes             # abre el chat, te saluda y te escucha
@@ -58,11 +69,12 @@ Con [Viernes Escucha](https://github.com/CarlLince/viernes-escucha) vinculada (�
 - **Notificación:** mientras el chat esté abierto puedes responderle desde cualquier app, sin volver al chat.
 - **Voz:** «Activar voz» en la notificación, o el altavoz del chat, hace que lea sus respuestas. Empieza apagada y recuerda tu elección.
 - **Despertarlo:** di «viernes», sin aplausos, espera el pitido y habla. Sigue la conversación hasta que te quedes callado o digas «adiós». Con la voz apagada te escucha igual, pero contesta por escrito.
-- **«No oírme»** suelta el micrófono. Oír todo el tiempo gasta algo más de batería.
+- **Detenerlo:** mientras hace algo, di «viernes» y se para en seco, contesta «Me detuve. Dime, jefe» y te escucha. También sirven **Detener acción**, junto al orbe y en la notificación, y **Detener** en el chat. No puede deshacer lo que ya hizo. Mientras Viernes habla no reconoce su nombre: usa los botones.
+- **En espera:** cuando te quedas callado o tocas **No oírme**, deja de atender órdenes y solo espera su nombre. Al oírlo suena un pitido y dice «De vuelta, jefe». Para soltar el micrófono del todo, quita la casilla «esperar la palabra «viernes»» en la app; oír todo el tiempo gasta algo más de batería.
 
 - **Modelo:** el selector junto al mensaje muestra tus modelos de Gemini y los gratuitos de OpenRouter, con una descripción corta. Si el elegido falla, contesta otro y te avisa. En «Automático» decide Viernes.
-- **Fotos y documentos:** adjunta hasta 6 archivos de 50 MB por mensaje. Viernes los ve o los lee, los edita con herramientas como ffmpeg y te devuelve el resultado con **Abrir** y **Guardar**. Nunca cambia el original. Todavía no genera imágenes con IA.
-- Lo que adjuntas se envía al proveedor del modelo que contesta (Google u OpenRouter). Se guarda en `~/.viernes/archivos` y se borra con su conversación.
+- **Fotos y documentos:** adjunta hasta 6 archivos de 50 MB por mensaje. Viernes los ve o los lee, los edita con herramientas como ffmpeg y te devuelve el resultado con **Abrir** y **Guardar**. Nunca cambia el original. Con clave de Venice también crea imágenes nuevas.
+- Lo que adjuntas se envía al proveedor del modelo que contesta (Google, OpenRouter o Venice). Se guarda en `~/.viernes/archivos` y se borra con su conversación.
 - Solo funciona en el propio celular y con una clave que se crea sola. Para entrar, usa siempre `viernes` o `viernes --chat`.
 - Los comandos que necesitan permiso (borrar, tocar claves) muestran **Permitir** y **Rechazar** en el chat y en la notificación. Si nadie contesta en 2 minutos, no se ejecutan.
 

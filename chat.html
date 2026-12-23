@@ -115,6 +115,9 @@ textarea:focus{outline:none}
 #permitir{background:var(--espera);color:#231400}
 #enviar{width:44px;height:44px;flex:none;border-radius:50%;background:var(--acento);color:#00131f;display:grid;place-items:center}
 #enviar svg{width:22px;height:22px}
+#detener{height:44px;flex:none;padding:0 16px;border-radius:22px;background:#c62828;color:#fff;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+#detener::before{content:"";width:11px;height:11px;border-radius:2px;background:currentColor}
+#detener:disabled{opacity:.6;cursor:default}
 #enviar:disabled{background:var(--capa2);color:var(--suave);cursor:default}
 
 #modelos{
@@ -176,6 +179,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
     <button id="foto" class="icono" type="button" aria-label="Adjuntar fotos" title="Adjuntar fotos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 3.5 3 3-2.5 5 4"/></svg></button>
     <button id="documento" class="icono" type="button" aria-label="Adjuntar documentos" title="Adjuntar documentos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 11.5l-7.6 7.6a4.6 4.6 0 0 1-6.5-6.5l8-8a3.1 3.1 0 0 1 4.4 4.4l-8 8a1.6 1.6 0 0 1-2.2-2.2l7.2-7.2"/></svg></button>
     <button id="modelo" type="button" aria-haspopup="dialog"><span id="cual">Automático</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>
+    <button id="detener" type="button" hidden>Detener</button>
     <button id="enviar" type="submit" aria-label="Enviar" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
     </div>
   </div>
@@ -342,6 +346,8 @@ function pintar(mensajes){
   }
   $('vacio').hidden = $('hilo').childElementCount > 0;
   document.body.classList.toggle('ocupado', ocupado);
+  $('enviar').hidden = ocupado; $('detener').hidden = !ocupado;
+  if (!ocupado) $('detener').disabled = false;
   revisar();
   if (pegado) abajo();
 }
@@ -445,6 +451,12 @@ function elegidos(entrada){
   error('');
   for (const f of entrada.files) adjuntar(f);
   entrada.value = '';
+}
+
+async function detener(){
+  $('detener').disabled = true;
+  try { await api('POST', '/detener', {}); error(''); actualizar(); }
+  catch (e) { error(e.message); $('detener').disabled = false; }
 }
 
 // ---- permiso para comandos delicados
@@ -552,6 +564,7 @@ $('texto').addEventListener('keydown', e => {
 });
 $('menu').onclick = mostrarLista;
 $('voz').onclick = cambiarVoz;
+$('detener').onclick = detener;
 $('foto').onclick = () => $('elegirFoto').click();
 $('documento').onclick = () => $('elegirDocumento').click();
 $('elegirFoto').onchange = $('elegirDocumento').onchange = e => elegidos(e.target);

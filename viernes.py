@@ -24,6 +24,7 @@ Termux:API...). Puedes añadirle notas propias en notas.txt, junto a este archiv
 """
 
 import os
+import queue
 import select
 import socket
 import sys
@@ -69,6 +70,7 @@ if not any(a.startswith(("--probar", "--chat", "--texto", "--terminal")) for a i
 
 import argparse
 import atexit
+import hashlib
 import json
 import re
 import shlex
@@ -89,6 +91,7 @@ import modelos as catalogo_modelos
 import notas
 import seguridad
 import vad
+import venice
 
 # ---------------------------------------------------------------------------
 # Configuración (ajusta a tu gusto)
@@ -147,15 +150,22 @@ OPENROUTER_MODELOS = [
     m.strip() for m in os.getenv("VIERNES_OPENROUTER_MODELOS", "").split(",") if m.strip()
 ] or ["openrouter/free"]
 OPENROUTER_MAX_TOKENS = entero_de_entorno("VIERNES_OPENROUTER_MAX_TOKENS", 8192)
+# Venice: menos restricciones y creación de imágenes. Es de pago, así que solo se usa si se elige en el chat
+# (o si no hay otra clave) y cuando piden una imagen. Clave: https://venice.ai/settings/api
+VENICE_URL = os.getenv("VIERNES_VENICE_URL", "").strip() or "https://api.venice.ai/api/v1"
+VENICE_KEY = os.getenv("VENICE_API_KEY", "").strip()
+VENICE_MODELO = "venice:" + (os.getenv("VIERNES_VENICE_MODELO", "").strip() or "venice-uncensored-1-2")
+VENICE_IMAGEN = os.getenv("VIERNES_VENICE_IMAGEN", "").strip() or "z-image-turbo"
+MAX_IMAGENES = 4  # imágenes que puede crear una sola orden
 GEMINI_KEY = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
 # Qué proveedor va primero: "gemini" (por defecto) u "openrouter". El otro queda de respaldo.
 PROVEEDOR = os.getenv("VIERNES_PROVEEDOR", "gemini").strip().lower()
 
 
 def proveedor_de(modelo):
-    """'openrouter', 'openai' o 'gemini', según el prefijo del modelo en la lista."""
+    """'openrouter', 'openai', 'venice' o 'gemini', según el prefijo del modelo en la lista."""
     prefijo = modelo.split(":", 1)[0]
-    return prefijo if prefijo in ("openrouter", "openai") else "gemini"
+    return prefijo if prefijo in ("openrouter", "openai", "venice") else "gemini"
 
 
 def leer_modelos_openai():
@@ -180,6 +190,8 @@ def leer_modelos():
         modelos = openrouter + modelos + openai_models
     else:
         modelos = modelos + openrouter + openai_models
+    if not modelos and VENICE_KEY:
+        modelos = [VENICE_MODELO]
     return list(dict.fromkeys(modelos))
 
 
@@ -242,8 +254,10 @@ ESTILO_ARCHIVOS = (
     "modifiques el original: guarda el resultado con otro nombre en ~/viernes_archivos (créala con mkdir -p) y mándaselo "
     "con enviar_archivo. Fotos: ffmpeg (recortar, girar, tamaño, brillo, texto) o magick (pkg install -y imagemagick). "
     "PDF: pdftotext y pdfunite (pkg install -y poppler). Para volver a ver una foto: ls <ruta completa>. "
-    "Revisa el resultado antes de mandarlo. Todavía no puedes crear ni rehacer imágenes con IA; si lo piden, dilo."
+    "Revisa el resultado antes de mandarlo. "
 )
+CON_IMAGENES = "Para crear una imagen nueva usa crear_imagen. Todavía no puedes rehacer con IA una foto que ya existe; si lo piden, dilo."
+SIN_IMAGENES = "Todavía no puedes crear ni rehacer imágenes con IA: falta la clave de Venice. Si lo piden, dilo."
 
 # Notas propias: notas.txt junto a este archivo se añade al prompt (se lee en cada petición).
 RUTA_NOTAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notas.txt")
@@ -272,7 +286,7 @@ def cargar_prompt():
         pass
     base = PROMPT_SISTEMA + "\n" + (ESTILO_CHAT if SALIDA and not HABLADO else ESTILO_VOZ)
     if ENVIAR:
-        base += "\n" + ESTILO_ARCHIVOS
+        base += "\n" + ESTILO_ARCHIVOS + (CON_IMAGENES if VENICE_KEY else SIN_IMAGENES)
     manual = leer_manual()
     if manual:
         base += "\n\n" + manual
@@ -293,6 +307,23 @@ HERRAMIENTA_ARCHIVO = {
             "texto": {"type": "string", "description": "Frase corta que lo acompaña."},
         },
         "required": ["ruta"],
+    },
+}
+
+HERRAMIENTA_IMAGEN = {
+    "name": "crear_imagen",
+    "description": (
+        "Crea UNA imagen nueva con IA a partir de una descripción y la muestra en el chat. Cada una gasta saldo del "
+        "usuario: haz solo las que pida. Nunca sexualices a menores ni crees desnudos de personas reales."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "descripcion": {"type": "string", "description": "Qué debe verse, con detalle y en inglés: tema, estilo, luz y encuadre."},
+            "forma": {"type": "string", "enum": ["cuadrada", "vertical", "horizontal"]},
+            "texto": {"type": "string", "description": "Frase corta en español que la acompaña."},
+        },
+        "required": ["descripcion"],
     },
 }
 
@@ -352,9 +383,13 @@ HERRAMIENTA = {
 
 
 def herramientas():
-    """Las que tiene el modelo ahora: enviar archivos solo tiene sentido en el chat."""
-    lista = HERRAMIENTA["function_declarations"]
-    return {"function_declarations": lista + [HERRAMIENTA_ARCHIVO] if ENVIAR else lista}
+    """Las que tiene el modelo ahora: enviar archivos y crear imágenes solo tienen sentido en el chat."""
+    lista = list(HERRAMIENTA["function_declarations"])
+    if ENVIAR:
+        lista.append(HERRAMIENTA_ARCHIVO)
+        if VENICE_KEY:
+            lista.append(HERRAMIENTA_IMAGEN)
+    return {"function_declarations": lista}
 
 
 # Modos (se ajustan con --texto y --mudo)
@@ -366,6 +401,73 @@ SALIDA = None
 CONFIRMAR = None
 ENVIAR = None  # ENVIAR(ruta, texto) muestra un archivo en el chat
 HABLADO = False  # el chat lo activa cuando la orden llegó por voz y la respuesta se va a oír
+
+
+# ---------------------------------------------------------------------------
+# Detener en seco
+# ---------------------------------------------------------------------------
+class Detenido(Exception):
+    """El usuario pidió detener la orden en marcha."""
+
+
+CANCELADO = threading.Event()  # se enciende al detener; quien empieza una orden nueva la apaga
+AVISO_DETENIDO = "El usuario detuvo la acción antes de que terminara."
+_comando = None  # proceso en marcha, para poder cortarlo
+_detenido_a = 0.0  # cuándo se pidió detener
+
+
+def _senal(proceso, nombre):
+    """Manda la señal al comando y a todo lo que haya lanzado."""
+    try:
+        os.killpg(proceso.pid, getattr(signal, nombre))
+    except (OSError, AttributeError):
+        if proceso.poll() is None:
+            proceso.kill()
+
+
+def _cortar_comando(proceso):
+    """Le pide que termine y, si en un segundo no hizo caso, lo mata."""
+    _senal(proceso, "SIGTERM")
+    remate = threading.Timer(1.0, _senal, (proceso, "SIGKILL"))
+    remate.daemon = True
+    remate.start()
+
+
+def detener():
+    """Corta la orden en marcha: el comando, la espera del modelo y la voz."""
+    global _detenido_a
+    _detenido_a = time.time()
+    CANCELADO.set()
+    proceso = _comando
+    if proceso:
+        _cortar_comando(proceso)
+    callar()
+
+
+def interrumpible(funcion, *args):
+    """Hace una petición de internet, pero la abandona en cuanto piden detenerse."""
+    if CANCELADO.is_set():
+        raise Detenido
+    caja = queue.Queue()
+
+    def correr():
+        try:
+            caja.put((funcion(*args), None))
+        except BaseException as e:
+            caja.put((None, e))
+
+    threading.Thread(target=correr, daemon=True).start()
+    while not CANCELADO.is_set():
+        try:
+            valor, error = caja.get(timeout=0.1)
+        except queue.Empty:
+            continue
+        if CANCELADO.is_set():
+            break
+        if error:
+            raise error
+        return valor
+    raise Detenido
 
 
 # ---------------------------------------------------------------------------
@@ -559,6 +661,7 @@ def recortar(texto, maximo=MAX_SALIDA):
 
 def correr_comando(comando):
     """Ejecuta el comando con tiempo límite y devuelve un dict para el modelo."""
+    global _comando
     try:
         proceso = subprocess.Popen(
             [SHELL, "-c", comando],
@@ -574,15 +677,28 @@ def correr_comando(comando):
         return {"error": f"No se pudo ejecutar el comando: {e}"}
 
     tiempo_agotado = False
+    _comando = proceso
+    if CANCELADO.is_set():  # lo detuvieron justo mientras arrancaba
+        _cortar_comando(proceso)
+    limite = time.time() + TIMEOUT_COMANDO
+    salida = None
     try:
-        salida, _ = proceso.communicate(timeout=TIMEOUT_COMANDO)
-    except subprocess.TimeoutExpired:
-        tiempo_agotado = True
-        try:
-            os.killpg(proceso.pid, signal.SIGKILL)
-        except OSError:
-            proceso.kill()
-        salida, _ = proceso.communicate()
+        while salida is None:
+            try:
+                salida, _ = proceso.communicate(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                if time.time() < limite:
+                    # Algo que se haya separado del comando puede seguir vivo: al detener no se le espera.
+                    if CANCELADO.is_set() and time.time() > _detenido_a + 1.5:
+                        salida = ""
+                elif not tiempo_agotado:
+                    tiempo_agotado = True
+                    _senal(proceso, "SIGKILL")
+                    limite += 5
+                else:
+                    salida = ""
+    finally:
+        _comando = None
 
     salida = recortar(redactar(salida or ""), MAX_SALIDA_PANTALLA if "pantalla.py" in comando else MAX_SALIDA)
     if salida.strip():
@@ -609,7 +725,9 @@ def correr_comando(comando):
     if imagenes:
         resultado["_imagenes"] = imagenes
 
-    if tiempo_agotado:
+    if CANCELADO.is_set():
+        resultado["error"] = AVISO_DETENIDO
+    elif tiempo_agotado:
         resultado["error"] = f"El comando superó {TIMEOUT_COMANDO} s y se canceló."
     return resultado
 
@@ -637,13 +755,13 @@ _reproductor = None  # mpv en marcha, para poder callarlo
 _callado = threading.Event()
 
 
-def reproducir_mp3(velocidad=1.0):
+def reproducir_mp3(velocidad=1.0, ruta=RUTA_MP3):
     global _reproductor
     if _callado.is_set():
         return
     try:
         _reproductor = subprocess.Popen(
-            ["mpv", "--no-video", "--no-terminal", "--really-quiet", f"--speed={velocidad}", RUTA_MP3],
+            ["mpv", "--no-video", "--no-terminal", "--really-quiet", f"--speed={velocidad}", ruta],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         _reproductor.wait(timeout=300)
@@ -673,8 +791,31 @@ def hablar_android(texto):
     return resultado is not None and resultado.returncode == 0
 
 
+FRASE_VUELTA = "De vuelta, jefe."
+FRASE_DETENIDO = "Me detuve. Dime, jefe."
+FRASES_FIJAS = {FRASE_VUELTA, FRASE_DETENIDO}  # su audio se guarda: así contesta al instante
+
+
+def _ruta_frase(texto):
+    marca = hashlib.sha256(f"{VOZ_EDGE}|{VELOCIDAD}|{texto}".encode("utf-8")).hexdigest()[:16]
+    return os.path.join(os.path.expanduser("~/.viernes/frases"), marca + ".mp3")
+
+
+def _guardar_frase(texto):
+    destino = _ruta_frase(texto)
+    try:
+        os.makedirs(os.path.dirname(destino), exist_ok=True)
+        shutil.copyfile(RUTA_MP3, destino + ".parte")
+        os.replace(destino + ".parte", destino)
+    except OSError:
+        pass
+
+
 def hablar_edge(texto):
     """Voz neural de Microsoft con edge-tts (pip install edge-tts)."""
+    if texto in FRASES_FIJAS and os.path.exists(_ruta_frase(texto)):
+        reproducir_mp3(ruta=_ruta_frase(texto))
+        return True
     if shutil.which("edge-tts") is None:
         print("[Aviso] No encuentro edge-tts. Instálalo con: pip install edge-tts")
         return False
@@ -693,6 +834,8 @@ def hablar_edge(texto):
         detalle = (resultado.stderr or b"").decode("utf-8", "replace").strip()[-300:]
         print(f"[Aviso] edge-tts falló: {detalle or 'sin detalle'}")
         return False
+    if texto in FRASES_FIJAS:
+        _guardar_frase(texto)
     reproducir_mp3()
     return True
 
@@ -1137,7 +1280,7 @@ def _error_openai(err, codigo=None):
     return ErrorGemini(codigo or _codigo_http(err.get("code")) or 502, detalle)
 
 
-def llamar_openai(historial, modelo_nombre, url=None, clave=None, max_tokens=None, ve=False):
+def llamar_openai(historial, modelo_nombre, url=None, clave=None, max_tokens=None, ve=False, extra=None):
     """Llama a una API tipo OpenAI (OpenRouter u otra) y devuelve la respuesta con forma de Gemini."""
     endpoint = (url or OPENAI_URL).rstrip("/")
     if not endpoint.endswith("/chat/completions"):
@@ -1268,6 +1411,7 @@ def llamar_openai(historial, modelo_nombre, url=None, clave=None, max_tokens=Non
         cuerpo["tools"] = tools_openai
     if max_tokens:
         cuerpo["max_tokens"] = max_tokens
+    cuerpo.update(extra or {})
 
     headers = {
         "Content-Type": "application/json",
@@ -1408,6 +1552,10 @@ def llamar_modelo(api_key, historial, modelo):
     if proveedor == "openrouter":
         return llamar_openai(historial, modelo.split(":", 1)[1], OPENROUTER_URL, OPENROUTER_KEY,
                              OPENROUTER_MAX_TOKENS, ve=catalogo_modelos.ve_imagenes(modelo))
+    if proveedor == "venice":
+        return llamar_openai(historial, modelo.split(":", 1)[1], VENICE_URL, VENICE_KEY, OPENROUTER_MAX_TOKENS,
+                             ve=catalogo_modelos.ve_imagenes(modelo),
+                             extra={"venice_parameters": {"include_venice_system_prompt": False}})
     if proveedor == "openai":
         return llamar_openai(historial, modelo.split(":", 1)[1])
     return llamar_gemini(api_key, historial, modelo)
@@ -1447,7 +1595,7 @@ def consultar_con_respaldo(api_key, historial):
         if ULTIMO_MODELO is not None and modelo != ULTIMO_MODELO:
             neutralizar_firmas(historial)
         try:
-            respuesta = llamar_modelo(api_key, historial, modelo)
+            respuesta = interrumpible(llamar_modelo, api_key, list(historial), modelo)
         except ErrorGemini as e:
             if not pausar(modelo, e.codigo):
                 raise
@@ -1472,7 +1620,8 @@ def probar_modelos(api_key):
     """Prueba cada modelo con una orden que obliga a usar una herramienta. No ejecuta nada."""
     orden = [{"role": "user", "parts": [{"text": "Dime qué hora es usando el comando date."}]}]
     bien = 0
-    for modelo in MODELOS:
+    modelos = list(dict.fromkeys(MODELOS + ([VENICE_MODELO] if VENICE_KEY else [])))
+    for modelo in modelos:
         inicio = time.time()
         try:
             respuesta = llamar_modelo(api_key, orden, modelo)
@@ -1484,7 +1633,7 @@ def probar_modelos(api_key):
         usa = any(p.get("functionCall") for p in partes)
         bien += usa
         print(f"[{'OK' if usa else 'SIN HERRAMIENTAS'}] {modelo} ({time.time() - inicio:.1f} s)")
-    print(f"{bien} de {len(MODELOS)} modelos listos para Viernes.")
+    print(f"{bien} de {len(modelos)} modelos listos para Viernes.")
     return bien > 0
 
 
@@ -1543,6 +1692,27 @@ def se_rinde(texto, hubo_fallo, hubo_intentos):
     return bool(_RENDIDO.search(plano)) and (hubo_fallo or (not hubo_intentos and bool(_ES_DEL_CELULAR.search(plano))))
 
 
+_imagenes_creadas = 0  # en la orden en marcha
+
+
+def crear_imagen(argumentos):
+    """Herramienta crear_imagen: la pide a Venice y la muestra en el chat."""
+    global _imagenes_creadas
+    descripcion = str(argumentos.get("descripcion", "")).strip()
+    if not descripcion:
+        return {"error": "ERROR: falta la descripción de la imagen."}
+    if _imagenes_creadas >= MAX_IMAGENES:
+        return {"error": f"Ya creaste {MAX_IMAGENES} imágenes en esta orden. Pregunta al usuario si quiere más."}
+    _imagenes_creadas += 1
+    try:
+        camino = interrumpible(venice.crear_imagen, VENICE_URL, VENICE_KEY, VENICE_IMAGEN, descripcion,
+                               str(argumentos.get("forma", "")))
+    except venice.ErrorVenice as e:
+        return {"error": str(e)}
+    resultado = ENVIAR(camino, str(argumentos.get("texto", "")).strip() or "Aquí tienes tu imagen.")
+    return resultado if "error" in resultado else {**resultado, "ruta": camino}
+
+
 def manejar_llamada(llamada):
     """Atiende una llamada a la herramienta: bloquea, pide permiso y ejecuta."""
     try:
@@ -1563,6 +1733,8 @@ def manejar_llamada(llamada):
         if nombre == "enviar_archivo" and ENVIAR:
             argumentos = llamada.get("args") or {}
             return ENVIAR(str(argumentos.get("ruta", "")).strip(), str(argumentos.get("texto", "")).strip())
+        if nombre == "crear_imagen" and ENVIAR and VENICE_KEY:
+            return crear_imagen(llamada.get("args") or {})
         if nombre != "ejecutar_comando":
             return {"error": f"ERROR: Herramienta desconocida: {nombre}"}
         argumentos = llamada.get("args") or {}
@@ -1591,13 +1763,30 @@ def manejar_llamada(llamada):
         if ayuda:
             resultado["pista"] = ayuda
         return resultado
+    except Detenido:
+        return {"error": AVISO_DETENIDO}
     except Exception as e:
         print(f"[Error en herramienta] {e}")
         return {"error": f"ERROR: {e}"}
 
 
 def procesar_orden(api_key, historial, orden, adjuntos=()):
+    """Resuelve la orden; si piden detenerla, la corta y deja el historial listo para la siguiente."""
+    try:
+        _resolver_orden(api_key, historial, orden, adjuntos)
+    except Detenido:
+        historial.append({"role": "model", "parts": [{"text": "Me detuve porque el usuario lo pidió."}]})
+        if SALIDA:
+            SALIDA("Detuve la acción.", "aviso")
+        else:
+            hablar("Me detuve, jefe.")
+        cara.estado("reposo")
+
+
+def _resolver_orden(api_key, historial, orden, adjuntos=()):
     """Ciclo agente: modelo -> (comando -> resultado)* -> respuesta hablada."""
+    global _imagenes_creadas
+    _imagenes_creadas = 0
     base = len(historial)
     historial.append({"role": "user", "parts": [{"text": orden}, *adjuntos]})
 
@@ -1649,7 +1838,7 @@ def procesar_orden(api_key, historial, orden, adjuntos=()):
                 cara.estado("reposo")
                 return
 
-            res = manejar_llamada(llamada)
+            res = {"error": AVISO_DETENIDO} if CANCELADO.is_set() else manejar_llamada(llamada)
             imgs = res.pop("_imagenes", None) if isinstance(res, dict) else None
             if isinstance(res, dict):
                 # Si lo prohíbe la seguridad o el usuario, no hay que insistir.

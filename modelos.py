@@ -30,6 +30,7 @@ _DESCRIPCIONES = [
     ("flint", "Pensado para programar usando herramientas."),
     ("intellect", "Pensado para tareas largas de agente."),
 ]
+VENICE_CON_VISTA = "venice-uncensored-1-2"
 _NO_CONVERSAN = ("toolcall", "safety", "guard")  # no escriben texto normal
 
 
@@ -89,6 +90,8 @@ def ve_imagenes(modelo):
         return True  # Gemini
     proveedor, nombre = modelo.split(":", 1)
     _leer_cache()
+    if proveedor == "venice":
+        return nombre == VENICE_CON_VISTA
     return proveedor == "openrouter" and (
         nombre == "openrouter/free" or bool(_memoria["modelos"].get(nombre, {}).get("ve")))
 
@@ -97,14 +100,19 @@ def _bonito(nombre):
     return " ".join(p if p[:1].isdigit() else p.capitalize() for p in nombre.split("/")[-1].replace(":free", "").split("-"))
 
 
-def catalogo(configurados, url_openrouter=None):
+def catalogo(configurados, url_openrouter=None, venice=None):
     """Lista para el selector: [{id, nombre, descripcion, ve, grupo}]. El primero es «Automático» (id vacío)."""
     gratis = gratuitos(url_openrouter) if url_openrouter else {}
     lista = [{
         "id": "", "nombre": "Automático", "grupo": "", "ve": True,
         "descripcion": f"Usa {_bonito(configurados[0].split(':', 1)[-1])} y cambia solo si falla.",
     }]
-    todos = list(configurados) + [f"openrouter:{m}" for m in gratis if f"openrouter:{m}" not in configurados]
+    if venice:
+        lista.append({
+            "id": venice, "nombre": "Venice", "grupo": "Venice (gasta tu saldo)", "ve": ve_imagenes(venice),
+            "descripcion": "Con menos restricciones. Escribe y crea imágenes.",
+        })
+    todos = [m for m in configurados if m != venice] + [f"openrouter:{m}" for m in gratis if f"openrouter:{m}" not in configurados]
     for modelo in todos:
         proveedor, _, resto = modelo.partition(":")
         nombre = resto or modelo
