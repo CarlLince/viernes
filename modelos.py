@@ -8,6 +8,8 @@ import os
 import time
 import urllib.request
 
+import horda
+
 RUTA_CACHE = os.path.expanduser("~/.viernes/modelos_openrouter.json")
 DURACION_CACHE = 24 * 3600
 _memoria = {"hora": 0.0, "modelos": {}}
@@ -90,6 +92,8 @@ def ve_imagenes(modelo):
         return True  # Gemini
     proveedor, nombre = modelo.split(":", 1)
     _leer_cache()
+    if proveedor in ("horda", "pollinations"):
+        return False
     if proveedor == "venice":
         return nombre == VENICE_CON_VISTA
     return proveedor == "openrouter" and (
@@ -100,13 +104,30 @@ def _bonito(nombre):
     return " ".join(p if p[:1].isdigit() else p.capitalize() for p in nombre.split("/")[-1].replace(":free", "").split("-"))
 
 
+def nombre_de(modelo):
+    """Nombre para enseñar al usuario."""
+    proveedor, _, resto = modelo.partition(":")
+    if proveedor == "horda":
+        return horda.MODELOS[resto]["nombre"]
+    if proveedor in ("venice", "pollinations"):
+        return proveedor.capitalize()
+    if proveedor == "openrouter":
+        return _memoria["modelos"].get(resto, {}).get("nombre") or ("OpenRouter" if resto == "openrouter/free" else _bonito(resto))
+    return _bonito(resto or modelo)
+
+
 def catalogo(configurados, url_openrouter=None, venice=None):
     """Lista para el selector: [{id, nombre, descripcion, ve, grupo}]. El primero es «Automático» (id vacío)."""
     gratis = gratuitos(url_openrouter) if url_openrouter else {}
     lista = [{
         "id": "", "nombre": "Automático", "grupo": "", "ve": True,
-        "descripcion": f"Usa {_bonito(configurados[0].split(':', 1)[-1])} y cambia solo si falla.",
+        "descripcion": "Elige el modelo según tu mensaje y cambia si uno falla.",
     }]
+    # «ve» en None: en estos no viene al caso decir si ven fotos.
+    lista += [{"id": f"horda:{clave}", "nombre": m["nombre"], "grupo": "Solo charla, gratis", "ve": None,
+               "descripcion": m["descripcion"]} for clave, m in horda.MODELOS.items()]
+    lista.append({"id": "pollinations:sana", "nombre": "Pollinations", "grupo": "Imágenes, gratis", "ve": None,
+                  "descripcion": "Para generación de imágenes."})
     if venice:
         lista.append({
             "id": venice, "nombre": "Venice", "grupo": "Venice (gasta tu saldo)", "ve": ve_imagenes(venice),

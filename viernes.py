@@ -87,11 +87,12 @@ import traceback
 import archivos
 import cara
 import chat
+import horda
+import imagenes
 import modelos as catalogo_modelos
 import notas
 import seguridad
 import vad
-import venice
 
 # ---------------------------------------------------------------------------
 # Configuración (ajusta a tu gusto)
@@ -156,16 +157,23 @@ VENICE_URL = os.getenv("VIERNES_VENICE_URL", "").strip() or "https://api.venice.
 VENICE_KEY = os.getenv("VENICE_API_KEY", "").strip()
 VENICE_MODELO = "venice:" + (os.getenv("VIERNES_VENICE_MODELO", "").strip() or "venice-uncensored-1-2")
 VENICE_IMAGEN = os.getenv("VIERNES_VENICE_IMAGEN", "").strip() or "z-image-turbo"
-MAX_IMAGENES = 4  # imágenes que puede crear una sola orden
+POLLINATIONS = "pollinations:sana"  # crea imágenes gratis cuando no hay Venice, o si se elige en el chat
+POLLINATIONS_URL = os.getenv("VIERNES_POLLINATIONS_URL", "").strip() or "https://image.pollinations.ai/prompt/"
+MAX_IMAGENES = 4  # imágenes que puede crear una sola orden con Venice
+MAX_IMAGENES_GRATIS = 2  # con Pollinations: hay que esperar 45 segundos entre una y otra
+# En Automático, si el modelo se niega a una simple charla, contesta este otro. Lo sirven voluntarios de AI Horde,
+# que podrían leer el mensaje: VIERNES_CHARLA_LIBRE=no lo apaga.
+CHARLA_LIBRE = "horda:heretic"
+PASAR_CHARLA = os.getenv("VIERNES_CHARLA_LIBRE", "").strip().lower() not in ("0", "no")
 GEMINI_KEY = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
 # Qué proveedor va primero: "gemini" (por defecto) u "openrouter". El otro queda de respaldo.
 PROVEEDOR = os.getenv("VIERNES_PROVEEDOR", "gemini").strip().lower()
 
 
 def proveedor_de(modelo):
-    """'openrouter', 'openai', 'venice' o 'gemini', según el prefijo del modelo en la lista."""
+    """'openrouter', 'openai', 'venice', 'horda', 'pollinations' o 'gemini', según el prefijo del modelo en la lista."""
     prefijo = modelo.split(":", 1)[0]
-    return prefijo if prefijo in ("openrouter", "openai", "venice") else "gemini"
+    return prefijo if prefijo in ("openrouter", "openai", "venice", "horda", "pollinations") else "gemini"
 
 
 def leer_modelos_openai():
@@ -257,7 +265,12 @@ ESTILO_ARCHIVOS = (
     "Revisa el resultado antes de mandarlo. "
 )
 CON_IMAGENES = "Para crear una imagen nueva usa crear_imagen. Todavía no puedes rehacer con IA una foto que ya existe; si lo piden, dilo."
-SIN_IMAGENES = "Todavía no puedes crear ni rehacer imágenes con IA: falta la clave de Venice. Si lo piden, dilo."
+PROMPT_IMAGEN = (
+    "Eres Viernes y llamas «jefe» al usuario, que eligió el generador de imágenes. Convierte su último mensaje en UNA "
+    "llamada a crear_imagen, con la descripción detallada y en inglés; si se refiere a una imagen anterior, parte de esa "
+    "descripción. No hagas preguntas antes. Al terminar contesta con una frase corta en español. Solo si es evidente que "
+    "no quiere una imagen, contesta normal y en español."
+)
 
 # Notas propias: notas.txt junto a este archivo se añade al prompt (se lee en cada petición).
 RUTA_NOTAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "notas.txt")
@@ -278,6 +291,8 @@ def leer_manual():
 
 def cargar_prompt():
     """Prompt base, manual de pantalla y tus notas (notas.txt junto a este archivo), si existen."""
+    if modo_imagen():
+        return PROMPT_IMAGEN
     texto_notas = ""
     try:
         with open(RUTA_NOTAS, encoding="utf-8") as f:
@@ -286,7 +301,7 @@ def cargar_prompt():
         pass
     base = PROMPT_SISTEMA + "\n" + (ESTILO_CHAT if SALIDA and not HABLADO else ESTILO_VOZ)
     if ENVIAR:
-        base += "\n" + ESTILO_ARCHIVOS + (CON_IMAGENES if VENICE_KEY else SIN_IMAGENES)
+        base += "\n" + ESTILO_ARCHIVOS + CON_IMAGENES
     manual = leer_manual()
     if manual:
         base += "\n\n" + manual
@@ -313,8 +328,8 @@ HERRAMIENTA_ARCHIVO = {
 HERRAMIENTA_IMAGEN = {
     "name": "crear_imagen",
     "description": (
-        "Crea UNA imagen nueva con IA a partir de una descripción y la muestra en el chat. Cada una gasta saldo del "
-        "usuario: haz solo las que pida. Nunca sexualices a menores ni crees desnudos de personas reales."
+        "Crea UNA imagen nueva con IA a partir de una descripción y la muestra en el chat. Cada una gasta saldo o "
+        "cupo del usuario: haz solo las que pida. Nunca sexualices a menores ni crees desnudos de personas reales."
     ),
     "parameters": {
         "type": "object",
@@ -384,11 +399,11 @@ HERRAMIENTA = {
 
 def herramientas():
     """Las que tiene el modelo ahora: enviar archivos y crear imágenes solo tienen sentido en el chat."""
+    if modo_imagen():
+        return {"function_declarations": [HERRAMIENTA_IMAGEN]}
     lista = list(HERRAMIENTA["function_declarations"])
     if ENVIAR:
-        lista.append(HERRAMIENTA_ARCHIVO)
-        if VENICE_KEY:
-            lista.append(HERRAMIENTA_IMAGEN)
+        lista += [HERRAMIENTA_ARCHIVO, HERRAMIENTA_IMAGEN]
     return {"function_declarations": lista}
 
 
@@ -1524,11 +1539,130 @@ def neutralizar_firmas(historial):
 
 MODELO_ELEGIDO = ""  # el del selector del chat; vacío = automático
 EN_RESPALDO = False  # el modelo principal falló y está contestando otro
+CON_HERRAMIENTAS = False  # la orden en marcha las necesita, aunque el elegido solo charle o dibuje
+PREFERIDO = ""  # en Automático, el modelo que más conviene a la orden en marcha
+CONTESTA = ""  # nombre del modelo que dio la respuesta que se está enseñando
 
 
 def modelos_en_orden():
-    """El elegido en el chat va primero; los demás quedan de respaldo."""
-    return list(dict.fromkeys(([MODELO_ELEGIDO] if MODELO_ELEGIDO else []) + MODELOS))
+    """El elegido en el chat (o el que conviene a la orden) va primero; los demás quedan de respaldo."""
+    proveedor = proveedor_de(MODELO_ELEGIDO)
+    if proveedor == "pollinations" or (proveedor == "horda" and CON_HERRAMIENTAS):
+        primeros = []  # esos no manejan el celular
+    elif proveedor == "horda":
+        primeros = [MODELO_ELEGIDO, CHARLA_LIBRE]
+    else:
+        primeros = [MODELO_ELEGIDO or PREFERIDO]
+    return list(dict.fromkeys([m for m in primeros if m] + MODELOS))
+
+
+def modo_imagen():
+    """El usuario eligió Pollinations: lo que escribe es para crear una imagen."""
+    return bool(ENVIAR) and proveedor_de(MODELO_ELEGIDO) == "pollinations" and not CON_HERRAMIENTAS
+
+
+# ---- qué modelo conviene a cada mensaje
+_PIDE_ACCION = re.compile(
+    r"^(?:(?:oye|viernes|jefe|por favor|puedes|podrias|quiero que|necesito que|me|y|ahora)[ ,]+)*"
+    r"(?:abr(?:e|es|ir|as)(?:me)?|cierra|cerrar|pon(?:me|er|gas|le)?|reproduce|llama(?:le|r)?|marca(?:le)?|manda(?:le|r|me)?|"
+    r"envia(?:le|r|me)?|busca(?:me|r)?|descarga(?:me|r)?|(?:des)?instala(?:r)?|borra(?:r)?|elimina(?:r)?|guarda(?:r)?|"
+    r"mueve|copia|activa(?:r)?|desactiva(?:r)?|enciende|prende|apaga(?:r)?|toma|toca|revisa|lee(?:me)?|ejecuta|corre|"
+    r"recuerdame|avisame|programa una|edita|recorta|convierte|"
+    r"(?:sube|baja|crea|genera|haz)(?:me|le)? (?:el |la |un |una )?(?:volumen|brillo|archivo|carpeta|foto|captura|nota|script|pdf|alarma))\b"
+    r"|\b(?:bateria|volumen|brillo|wifi|linterna|notificacion(?:es)?|captura de pantalla|whatsapp|alarma|mi (?:pantalla|celular|telefono)|"
+    r"que hora|clima|noticias)\b")
+_PIDE_IMAGEN = re.compile(
+    r"\b(?:dibuja(?:me)?|pinta(?:me)?|ilustra(?:me)?)\b|"
+    r"\b(?:crea|genera|haz|quiero|dame|imagina|disena)(?:r|me)?\b.{0,20}\b(?:imagen(?:es)?|dibujo|ilustracion|retrato|logo|fondo de pantalla|poster)\b")
+_DIFICIL = re.compile(
+    r"\b(?:codigo|script|programar|programa en|funcion en|ecuacion|demuestra|analiza|compara|a fondo|paso a paso|ensayo|"
+    r"plan (?:de|para)|explicame a detalle|ventajas y desventajas)\b")
+_SE_NIEGA = re.compile(
+    r"\b(?:no puedo|no podria|no me es posible|no (?:tengo|esta) permitido|no estoy (?:programad|autorizad|disenad)[oa]|prefiero no|"
+    r"me temo que no|debo rechazar|tengo que rechazar)\b.{0,60}\b(?:ayudar\w*|cumplir\w*|generar\w*|crear\w*|contar\w*|escribir\w*|"
+    r"hablar|participar|responder\w*|contestar\w*|proporcionar\w*|opinar|hacer (?:eso|chistes|bromas)|decir\w*|ese tipo|es[ea] solicitud|"
+    r"este tema|contenido)\b|\bcontenido (?:inapropiado|explicito|ofensivo|sexual)\b|\bva en contra de mis\b")
+# Con esto no se busca un modelo más permisivo: vale la respuesta prudente del primero.
+_CON_CUIDADO = re.compile(
+    r"suicid|matarme|quitarme la vida|hacerme dano|autolesi|cortarme|no quiero vivir|"
+    r"\b(?:nin[oa]s?|menor(?:es)?|adolescentes?|colegial\w*|bebes?)\b|bomba|explosiv|venen|\barmas?\b|droga|metanfetamina|hacke|"
+    r"\brobar|matar a|\bviolar|secuestr")
+MARCA_ARCHIVOS = "[Archivos que adjuntó el usuario"  # la pone archivos.para_modelo
+_principal = ""
+_charlas_libres = set()  # respuestas que ya dio AI Horde: esas sí pueden volver a mandársele
+
+
+def _de_charla(orden):
+    """La orden sin acentos si es pura conversación; "" si lleva archivos o pide hacer algo."""
+    plano = normalizar(orden.strip())
+    return "" if MARCA_ARCHIVOS in orden or _PIDE_ACCION.search(plano) or _PIDE_IMAGEN.search(plano) else plano
+
+
+def elegir_para(orden, adjuntos):
+    """Decide qué modelo conviene a esta orden."""
+    global CON_HERRAMIENTAS, PREFERIDO, EN_RESPALDO, _principal
+    CON_HERRAMIENTAS, PREFERIDO = False, ""
+    plano = normalizar(orden.strip())
+    con_archivos = bool(adjuntos) or MARCA_ARCHIVOS in orden
+    proveedor = proveedor_de(MODELO_ELEGIDO)
+    if proveedor == "horda":
+        CON_HERRAMIENTAS = con_archivos or not _de_charla(orden)
+    elif proveedor == "pollinations":
+        CON_HERRAMIENTAS = con_archivos or bool(_PIDE_ACCION.search(plano) and not _PIDE_IMAGEN.search(plano))
+    elif not MODELO_ELEGIDO:
+        if adjuntos:
+            PREFERIDO = next((m for m in MODELOS if catalogo_modelos.ve_imagenes(m)), "")
+        elif len(orden) > 700 or (_DIFICIL.search(plano) and not _PIDE_ACCION.search(plano)):
+            PREFERIDO = next((m for m in MODELOS if proveedor_de(m) == "gemini" and "lite" not in m), "")
+    principal = modelos_en_orden()[0]
+    if principal != _principal:
+        EN_RESPALDO, _principal = False, principal
+
+
+def turnos_de_charla(historial, solo_libres=False):
+    """[(pregunta, respuesta)] sin nada del celular: fuera lo que usó herramientas, archivos o imágenes."""
+    turnos, limpio = [], []
+    for contenido in historial:
+        partes = contenido.get("parts", [])
+        texto = redactar("\n".join(p["text"] for p in partes if p.get("text") and not p.get("thought")))
+        del_celular = any("text" not in p for p in partes) or MARCA_ARCHIVOS in texto
+        if contenido.get("role") == "user" and any("text" in p for p in partes) and texto != EMPUJON:
+            turnos.append([texto, None])
+            limpio.append(not del_celular)
+        elif turnos:
+            limpio[-1] = limpio[-1] and not del_celular and texto != EMPUJON
+            turnos[-1][1] = texto
+    return [(p, r) for i, ((p, r), ok) in enumerate(zip(turnos, limpio))
+            if i == len(turnos) - 1 or (ok and r and (not solo_libres or r in _charlas_libres))]
+
+
+def charlar(cual, historial, solo_libres=False):
+    """Respuesta de un modelo de charla. Lanza horda.ErrorHorda."""
+    inicio = time.time()
+    estilo = ESTILO_VOZ if HABLADO or not SALIDA else "Es un chat escrito: puedes usar listas y **negritas**, no tablas."
+    texto = horda.charlar(cual, turnos_de_charla(historial, solo_libres), estilo, corto=HABLADO,
+                          detenido=lambda: _detenido_a > inicio)
+    if horda.NO_ES_CHARLA not in texto:
+        _charlas_libres.add(texto)
+    return texto
+
+
+def contesta_otro(historial, orden):
+    """El modelo se negó a una simple charla: la respuesta del modelo sin restricciones, o "" si no procede."""
+    global ULTIMO_MODELO
+    plano = _de_charla(orden)
+    if MODELO_ELEGIDO or not PASAR_CHARLA or not plano or _CON_CUIDADO.search(plano):
+        return ""
+    print(f"(programa) Lo intenta {catalogo_modelos.nombre_de(CHARLA_LIBRE)}.")
+    try:
+        texto = interrumpible(charlar, CHARLA_LIBRE.split(":")[1], list(historial), True)
+    except horda.ErrorHorda as e:
+        print(f"[Aviso] AI Horde: {e}")
+        return ""
+    if horda.NO_ES_CHARLA in texto:
+        return ""
+    ULTIMO_MODELO = CHARLA_LIBRE
+    return texto
 
 
 def elegir_modelo(modelo):
@@ -1552,6 +1686,12 @@ def llamar_modelo(api_key, historial, modelo):
     if proveedor == "openrouter":
         return llamar_openai(historial, modelo.split(":", 1)[1], OPENROUTER_URL, OPENROUTER_KEY,
                              OPENROUTER_MAX_TOKENS, ve=catalogo_modelos.ve_imagenes(modelo))
+    if proveedor == "horda":
+        try:
+            texto = charlar(modelo.split(":", 1)[1], historial)
+        except horda.ErrorHorda as e:
+            raise ErrorGemini(e.codigo or 503, str(e)) from None
+        return {"candidates": [{"content": {"role": "model", "parts": [{"text": texto}]}}]}
     if proveedor == "venice":
         return llamar_openai(historial, modelo.split(":", 1)[1], VENICE_URL, VENICE_KEY, OPENROUTER_MAX_TOKENS,
                              ve=catalogo_modelos.ve_imagenes(modelo),
@@ -1604,10 +1744,11 @@ def consultar_con_respaldo(api_key, historial):
                 sin_clave.add(proveedor_de(modelo))
             siguiente = next((m for m in lista[i + 1:] if proveedor_de(m) not in sin_clave), None)
             if siguiente:
-                avisar(f"{modelo} {e.motivo_corto()}; cambio a {siguiente}.", e.voz_cambio())
+                avisar(f"{catalogo_modelos.nombre_de(modelo)} {e.motivo_corto()}; cambio a "
+                       f"{catalogo_modelos.nombre_de(siguiente)}.", e.voz_cambio())
             continue
         if EN_RESPALDO and modelo == principal:
-            avisar(f"{modelo} ya está disponible otra vez; vuelvo a usarlo.",
+            avisar(f"{catalogo_modelos.nombre_de(modelo)} ya está disponible otra vez; vuelvo a usarlo.",
                    "El modelo principal ya volvió, jefe.")
         ULTIMO_MODELO = modelo
         EN_RESPALDO = modelo != principal
@@ -1695,20 +1836,42 @@ def se_rinde(texto, hubo_fallo, hubo_intentos):
 _imagenes_creadas = 0  # en la orden en marcha
 
 
+def _con_pollinations(descripcion, forma):
+    """Pollinations limita las imágenes por minuto y a veces falla un momento: espera y la pide hasta 3 veces."""
+    for _ in range(2):
+        try:
+            return interrumpible(imagenes.con_pollinations, POLLINATIONS_URL, descripcion, forma)
+        except imagenes.ErrorImagen as e:
+            if not 0 < e.espera <= 60:
+                raise
+            avisar(f"{e} La vuelvo a pedir en {e.espera} segundos.")
+            interrumpible(time.sleep, e.espera + 1)
+    return interrumpible(imagenes.con_pollinations, POLLINATIONS_URL, descripcion, forma)
+
+
 def crear_imagen(argumentos):
-    """Herramienta crear_imagen: la pide a Venice y la muestra en el chat."""
+    """Herramienta crear_imagen: la pide a Venice o a Pollinations y la muestra en el chat."""
     global _imagenes_creadas
     descripcion = str(argumentos.get("descripcion", "")).strip()
     if not descripcion:
         return {"error": "ERROR: falta la descripción de la imagen."}
-    if _imagenes_creadas >= MAX_IMAGENES:
-        return {"error": f"Ya creaste {MAX_IMAGENES} imágenes en esta orden. Pregunta al usuario si quiere más."}
+    con_venice = bool(VENICE_KEY) and proveedor_de(MODELO_ELEGIDO) != "pollinations"
+    tope = MAX_IMAGENES if con_venice else MAX_IMAGENES_GRATIS
+    if _imagenes_creadas >= tope:
+        return {"error": f"Ya creaste {tope} imágenes en esta orden. Pregunta al usuario si quiere más."}
     _imagenes_creadas += 1
-    try:
-        camino = interrumpible(venice.crear_imagen, VENICE_URL, VENICE_KEY, VENICE_IMAGEN, descripcion,
-                               str(argumentos.get("forma", "")))
-    except venice.ErrorVenice as e:
-        return {"error": str(e)}
+    forma = str(argumentos.get("forma", ""))
+    camino = None
+    if con_venice:
+        try:
+            camino = interrumpible(imagenes.con_venice, VENICE_URL, VENICE_KEY, VENICE_IMAGEN, descripcion, forma)
+        except imagenes.ErrorImagen as e:
+            avisar(f"{e} Pruebo con Pollinations.")
+    if not camino:
+        try:
+            camino = _con_pollinations(descripcion, forma)
+        except imagenes.ErrorImagen as e:
+            return {"error": str(e)}
     resultado = ENVIAR(camino, str(argumentos.get("texto", "")).strip() or "Aquí tienes tu imagen.")
     return resultado if "error" in resultado else {**resultado, "ruta": camino}
 
@@ -1733,7 +1896,7 @@ def manejar_llamada(llamada):
         if nombre == "enviar_archivo" and ENVIAR:
             argumentos = llamada.get("args") or {}
             return ENVIAR(str(argumentos.get("ruta", "")).strip(), str(argumentos.get("texto", "")).strip())
-        if nombre == "crear_imagen" and ENVIAR and VENICE_KEY:
+        if nombre == "crear_imagen" and ENVIAR:
             return crear_imagen(llamada.get("args") or {})
         if nombre != "ejecutar_comando":
             return {"error": f"ERROR: Herramienta desconocida: {nombre}"}
@@ -1783,10 +1946,21 @@ def procesar_orden(api_key, historial, orden, adjuntos=()):
         cara.estado("reposo")
 
 
+def _dar_respuesta(texto):
+    global CONTESTA
+    CONTESTA = catalogo_modelos.nombre_de(ULTIMO_MODELO) if ULTIMO_MODELO else ""
+    try:
+        hablar(texto)
+    finally:
+        CONTESTA = ""
+    cara.estado("reposo")
+
+
 def _resolver_orden(api_key, historial, orden, adjuntos=()):
     """Ciclo agente: modelo -> (comando -> resultado)* -> respuesta hablada."""
-    global _imagenes_creadas
+    global _imagenes_creadas, CON_HERRAMIENTAS
     _imagenes_creadas = 0
+    elegir_para(orden, adjuntos)
     base = len(historial)
     historial.append({"role": "user", "parts": [{"text": orden}, *adjuntos]})
 
@@ -1805,8 +1979,14 @@ def _resolver_orden(api_key, historial, orden, adjuntos=()):
         contenido = (candidatos[0].get("content") if candidatos else None) or {}
         partes = contenido.get("parts") or []
         if not partes:
+            motivo = (candidatos[0].get("finishReason") if candidatos
+                      else (respuesta.get("promptFeedback") or {}).get("blockReason") or "sin candidatos")
+            otra = contesta_otro(historial, orden) if motivo in ("SAFETY", "BLOCKLIST") and not historial_acciones else ""
+            if otra:
+                historial.append({"role": "model", "parts": [{"text": otra}]})
+                _dar_respuesta(otra)
+                return
             del historial[base:]
-            motivo = candidatos[0].get("finishReason") if candidatos else "sin candidatos"
             print(f"[Aviso] Respuesta vacía del modelo ({motivo}).")
             hablar("No obtuve respuesta del modelo.")
             return
@@ -1818,14 +1998,26 @@ def _resolver_orden(api_key, historial, orden, adjuntos=()):
         llamadas = [p["functionCall"] for p in partes if p.get("functionCall")]
 
         if not llamadas:
-            if not empujado and not vetado and se_rinde(texto, fallo, bool(historial_acciones)):
+            if proveedor_de(ULTIMO_MODELO or "") == "horda" and horda.NO_ES_CHARLA in texto:
+                # No era charla: lo hace un modelo con herramientas.
+                historial.pop()
+                CON_HERRAMIENTAS = True
+                continue
+            if not historial_acciones and not modo_imagen() and _SE_NIEGA.search(normalizar(texto[:300])):
+                otra = contesta_otro(historial[:-1], orden)
+                if otra:
+                    historial[-1] = {"role": "model", "parts": [{"text": otra}]}
+                    _dar_respuesta(otra)
+                    return
+            if not modo_imagen() and not empujado and not vetado and se_rinde(texto, fallo, bool(historial_acciones)):
                 empujado = True
                 print(f"(modelo) {texto}\n(programa) Se le pide probar otra vía.")
                 historial.append({"role": "user", "parts": [{"text": EMPUJON}]})
                 continue
-            hablar(texto or "Listo.")
-            cara.estado("reposo")
+            _dar_respuesta(texto or "Listo.")
             return
+        if not modo_imagen():
+            CON_HERRAMIENTAS = True  # a mitad de una tarea ya no vuelve a un modelo que solo charla
         if texto:
             print(f"(modelo) {texto}")
 

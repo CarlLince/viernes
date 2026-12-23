@@ -50,6 +50,7 @@ main{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16p
 .usuario{align-self:flex-end;max-width:85%;background:var(--capa2);padding:9px 14px;border-radius:18px 18px 5px 18px;white-space:pre-wrap}
 .viernes{align-self:stretch}
 .aviso{align-self:stretch;color:var(--suave);font-size:14px;padding-left:12px;border-left:2px solid var(--espera)}
+.quien{display:block;margin-top:4px;font-size:12px;color:var(--suave)}
 .m p{margin:0 0 .6em}
 .m p:last-child,.m ul:last-child,.m ol:last-child,.m pre:last-child{margin-bottom:0}
 .m ul,.m ol{margin:0 0 .6em;padding-left:1.4em}
@@ -326,6 +327,7 @@ function burbuja(m){
   const d = document.createElement('div');
   d.className = 'm ' + (['usuario', 'viernes'].includes(m.rol) ? m.rol : 'aviso');
   if (m.rol === 'usuario') d.textContent = m.texto; else conFormato(d, m.texto);
+  if (m.modelo) { const s = document.createElement('small'); s.className = 'quien'; s.textContent = m.modelo; d.append(s); }
   if (m.archivos?.length) {
     const c = document.createElement('div'); c.className = 'archivos';
     c.append(...m.archivos.map(a => tarjetaArchivo(a, m.rol === 'viernes'))); d.append(c);
@@ -494,7 +496,7 @@ async function mostrarModelos(){
       $('modelos').close();
     });
     const n = document.createElement('b'), d = document.createElement('small');
-    n.textContent = m.nombre; d.textContent = m.descripcion + (m.ve ? '' : ' No ve fotos.');
+    n.textContent = m.nombre; d.textContent = m.descripcion + (m.ve === false ? ' No ve fotos.' : '');
     b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', m.id === r.elegido);
     b.append(n, d); nodos.push(b);
   }

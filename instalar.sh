@@ -116,7 +116,7 @@ fi
 # 10) Revisión rápida del código y de las reglas de seguridad
 echo
 echo "== Revisando Viernes =="
-( cd "$DIR" && python -m py_compile viernes.py cara.py notas.py vad.py seguridad.py pantalla.py chat.py modelos.py archivos.py ) \
+( cd "$DIR" && python -m py_compile viernes.py cara.py notas.py vad.py seguridad.py pantalla.py chat.py modelos.py archivos.py horda.py imagenes.py ) \
   && echo "Código sin errores de sintaxis" || echo "AVISO: algún archivo de Viernes tiene errores de sintaxis (mira el mensaje de arriba)."
 ( cd "$DIR" && python seguridad.py | tail -n 1 ) || echo "AVISO: la autoprueba de seguridad.py falló."
 

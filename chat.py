@@ -227,7 +227,8 @@ class Motor:
             return ""
         v = self.viernes  # si ya no hay clave de ese proveedor, automático
         vale = (elegido in v.MODELOS or (elegido.startswith("openrouter:") and v.OPENROUTER_KEY)
-                or (elegido == v.VENICE_MODELO and v.VENICE_KEY))
+                or (elegido == v.VENICE_MODELO and v.VENICE_KEY)
+                or elegido in (v.POLLINATIONS, *(f"horda:{m}" for m in v.horda.MODELOS)))
         return elegido if vale else ""
 
     def lista_modelos(self):
@@ -422,7 +423,8 @@ class Motor:
             self._poner(nota="")
 
     def _salida(self, texto, tipo="viernes"):
-        self._agregar(tipo, texto)
+        contesta = self.viernes.CONTESTA if tipo == "viernes" else ""
+        self._agregar(tipo, texto, **({"modelo": contesta} if contesta else {}))
         if tipo == "viernes" and self.voz and not self.viernes.CANCELADO.is_set():
             self._decir(texto)
 
