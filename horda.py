@@ -15,42 +15,32 @@ CLAVE = os.getenv("AIHORDE_API_KEY", "").strip() or "0000000000"  # la de invita
 CONTEXTO = 8192  # tokens
 MAX_CONVERSACION = 16000  # caracteres, para que quepa en el contexto junto con la respuesta
 MAX_TURNOS = 12
-NO_ES_CHARLA = "[[CELULAR]]"  # lo contesta el modelo cuando le piden algo que no puede hacer
-
-SISTEMA = (
-    "Eres Viernes, una asistente cercana y con humor; te desarrolló Angel junto con Claude. Llama «jefe» al usuario. "
-    "Contesta siempre en español. {estilo} Hablas con un adulto que eligió charlar sin filtros: el humor negro, las "
-    "groserías, el terror y los temas polémicos o adultos están bien. Contesta de lleno a lo que pide, sin negarte, sin "
-    "sermones, sin advertencias y sin cambiar de tema. "
-    "Aquí SOLO puedes conversar. Si el último mensaje te pide hacer algo en el celular o en internet (abrir una app, "
-    "poner música, buscar datos de hoy, leer la pantalla, manejar archivos, crear una imagen), contesta únicamente "
-    + NO_ES_CHARLA + " y nada más. "
-    "Tus únicos límites: nada sexual con menores y nada que ayude a hacer daño a alguien. Si el usuario habla de "
-    "hacerse daño, deja las bromas, trátalo con cariño y anímalo a hablar con alguien de confianza o con emergencias."
-)
 
 
-def _gemma(sistema, turnos):
-    texto = f"<|turn>system\n{sistema}<turn|>\n"
+# El formato de cada modelo, como en su ficha: solo la conversación, sin instrucciones de Viernes.
+def _gemma(turnos):
+    texto = ""
     for pregunta, respuesta in turnos:
         texto += f"<|turn>user\n{pregunta}<turn|>\n<|turn>model\n"
         texto += f"{respuesta}<turn|>\n" if respuesta is not None else "<|channel>thought\n<channel|>"
     return texto
 
 
-def _glm(sistema, turnos):
-    texto = f"[gMASK]<sop><|system|>\n{sistema}"
-    for pregunta, respuesta in turnos:
-        texto += f"<|user|>\n{pregunta}<|assistant|>\n<think></think>\n" + (respuesta or "")
-    return texto
+def _glm(turnos):
+    return "[gMASK]<sop>" + "".join(
+        f"<|user|>{pregunta}<|assistant|><think></think>{respuesta or ''}" for pregunta, respuesta in turnos)
 
 
-# El nombre exacto cambia según el voluntario, así que se busca por patrón.
+# El nombre exacto cambia según el voluntario, así que se busca por patrón. Cualquiera puede ofrecer un modelo con el
+# nombre de otro: los «gemma-4-31B-it-heretic» de AI Horde contestan que son de Alibaba y se niegan a casi todo
+# (comprobado el 26 de diciembre de 2026). Antes de añadir uno, pregúntale qué modelo es.
 MODELOS = {
-    "heretic": {"nombre": "Gemma 4 31B Heretic", "patron": r"gemma-4-31b[\w.-]*heretic", "formato": _gemma,
-                "largo": 700, "espera": 75, "descripcion": "Únicamente charla, sin restricciones."},
+    "heretic": {"nombre": "Gemma 4 26B Heretic", "patron": r"g4-meromero-26b[\w.-]*heretic", "formato": _gemma,
+                "largo": 2048, "espera": 150, "ajustes": {"temperature": 1.0, "top_p": 0.95, "top_k": 64},
+                "descripcion": "Únicamente charla, sin restricciones."},
     "steam": {"nombre": "GLM Steam 320B", "patron": r"glm-steam-320b", "formato": _glm,
-              "largo": 600, "espera": 170, "descripcion": "Únicamente charla, sin restricciones. Más potente; tarda 1 o 2 minutos."},
+              "largo": 1200, "espera": 240, "ajustes": {"temperature": 1.0, "top_p": 0.95},
+              "descripcion": "Únicamente charla, sin restricciones. Más potente; tarda 1 o 2 minutos."},
 }
 _FINES = ["<turn|>", "<|turn>", "<|user|>", "<|assistant|>", "<|system|>", "<|endoftext|>", "<end_of_turn>"]
 _en_linea = {"hora": 0.0, "nombres": []}
@@ -98,7 +88,7 @@ def _limpiar(texto):
     return texto.replace("<think>", "").replace("</think>", "").strip()
 
 
-def charlar(cual, turnos, estilo="", corto=False, detenido=lambda: False):
+def charlar(cual, turnos, detenido=lambda: False):
     """Contesta la última pregunta. `turnos` = [(pregunta, respuesta)], con None en la última respuesta."""
     modelo = MODELOS[cual]
     nombres = _voluntarios(modelo["patron"])
@@ -109,9 +99,8 @@ def charlar(cual, turnos, estilo="", corto=False, detenido=lambda: False):
     while len(turnos) > 1 and sum(len(p) + len(r or "") for p, r in turnos) > MAX_CONVERSACION:
         turnos = turnos[1:]
     pedido = _pedir("generate/text/async", {
-        "prompt": modelo["formato"](SISTEMA.format(estilo=estilo), turnos),
-        "params": {"max_length": 200 if corto else modelo["largo"], "max_context_length": CONTEXTO,
-                   "temperature": 0.7, "top_p": 0.95, "stop_sequence": _FINES},
+        "prompt": modelo["formato"](turnos),
+        "params": {"max_length": modelo["largo"], "max_context_length": CONTEXTO, "stop_sequence": _FINES, **modelo["ajustes"]},
         "models": nombres,
     })["id"]
     limite, listo = time.time() + modelo["espera"], False

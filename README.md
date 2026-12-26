@@ -47,10 +47,10 @@ Comprueba que la clave y los modelos funcionan (no ejecuta ningún comando):
 
 No necesitan clave ni memoria del celular. Están en el selector del chat:
 
-- **Gemma 4 31B Heretic** y **GLM Steam 320B**: únicamente charla, sin restricciones. Los sirven voluntarios de [AI Horde](https://aihorde.net), que **podrían leer lo que escribes**: no les cuentes datos privados. Viernes nunca les manda archivos, notas, la pantalla ni resultados de comandos. Se inventan datos con facilidad, así que no los uses para informarte. GLM es más potente, pero tarda uno o dos minutos y a veces no está.
+- **Gemma 4 26B Heretic** y **GLM Steam 320B**: únicamente charla, sin restricciones. Viernes no les añade instrucciones ni reglas: reciben solo la conversación, así que contestan como el modelo original (Heretic dirá que es Gemma, no Viernes). Los sirven voluntarios de [AI Horde](https://aihorde.net), que **podrían leer lo que escribes**: no les cuentes datos privados. Viernes nunca les manda archivos, notas, la pantalla ni resultados de comandos. Se inventan datos con facilidad, así que no los uses para informarte. GLM es más potente, pero tarda uno o dos minutos y a veces no está.
 - **Pollinations**: para generación de imágenes. Una cada 45 segundos por red Wi-Fi y con su marca de agua; si hay que esperar, Viernes te avisa y la vuelve a pedir sola.
 
-Si les pides algo que no saben hacer, como abrir una app, lo hace otro de tus modelos.
+Si les das una orden clara para el celular, como «abre WhatsApp», o les pides un dibujo, lo hace otro de tus modelos. Todo lo demás lo contestan ellos.
 
 En **Automático** Viernes elige según el mensaje: el rápido para lo normal, el que razona más para lo difícil, Pollinations (o Venice) para crear imágenes y, si el modelo se niega a una simple charla, contesta Heretic. En ese caso solo recibe tu mensaje y lo que él ya había contestado. No lo hace con temas delicados, como hacerse daño, menores o armas. Para apagarlo, añade `export VIERNES_CHARLA_LIBRE=no` a `~/.viernes_env`. Debajo de cada respuesta se ve qué modelo contestó.
 
@@ -81,7 +81,7 @@ Con [Viernes Escucha](https://github.com/CarlLince/viernes-escucha) vinculada (�
 - **Voz:** «Activar voz» en la notificación, o el altavoz del chat, hace que lea sus respuestas. Empieza apagada y recuerda tu elección.
 - **Despertarlo:** di «viernes», sin aplausos, espera el pitido y habla. Sigue la conversación hasta que te quedes callado o digas «adiós». Con la voz apagada te escucha igual, pero contesta por escrito.
 - **Detenerlo:** mientras hace algo, di «viernes» y se para en seco, contesta «Me detuve. Dime, jefe» y te escucha. También sirven **Detener acción**, junto al orbe y en la notificación, y **Detener** en el chat. No puede deshacer lo que ya hizo. Mientras Viernes habla no reconoce su nombre: usa los botones.
-- **En espera:** cuando te quedas callado o tocas **No oírme**, deja de atender órdenes y solo espera su nombre. Al oírlo suena un pitido y dice «De vuelta, jefe». Para soltar el micrófono del todo, quita la casilla «esperar la palabra «viernes»» en la app; oír todo el tiempo gasta algo más de batería.
+- **En espera:** cuando te quedas callado o tocas **Deja de oírme**, deja de atender órdenes y solo espera su nombre. Al oírlo suena un pitido y dice «De vuelta, jefe». Para soltar el micrófono del todo, quita la casilla «esperar la palabra «viernes»» en la app; oír todo el tiempo gasta algo más de batería.
 
 - **Modelo:** el selector junto al mensaje muestra tus modelos de Gemini y los gratuitos de OpenRouter, con una descripción corta. Si el elegido falla, contesta otro y te avisa. En «Automático» decide Viernes según el mensaje.
 - **Fotos y documentos:** adjunta hasta 6 archivos de 50 MB por mensaje. Viernes los ve o los lee, los edita con herramientas como ffmpeg y te devuelve el resultado con **Abrir** y **Guardar**. Nunca cambia el original. También crea imágenes nuevas con Pollinations o Venice.

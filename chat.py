@@ -170,6 +170,7 @@ class Motor:
         self.ultimo = recientes[0]["id"] if recientes else ""  # la que muestra la notificación
         self.voz = self._leer_voz()
         self.sesion = False  # conversación por voz en marcha
+        self.llamadas = 0  # veces que lo han despertado
         self.escuchando = self.hablando = False
         self.permiso = None  # comando que espera un Permitir o Rechazar
         self.decision = None
@@ -305,6 +306,7 @@ class Motor:
         with self.candado:
             dormido = self.viernes.vad.CORTAR.is_set()
             self.viernes.vad.CORTAR.clear()
+            self.llamadas += 1
             detenida = self.detener(responder=True)
             if self.sesion:
                 if dormido:
@@ -354,17 +356,26 @@ class Motor:
 
     def _conversar(self):
         """Oye una orden, la responde y vuelve a oír, hasta que nadie diga nada."""
-        v, nota, fallos = self.viernes, "", 0
+        v, nota, fallos, cerrada = self.viernes, "", 0, False
         try:
             self.por_decir.join()
             time.sleep(0.4)  # deja pasar el pitido de la app
-            while not v.vad.CORTAR.is_set():
-                self._poner(escuchando=True)
-                try:
-                    texto = v.escuchar_voz(v.SEGUNDOS_GRABACION)
-                finally:
-                    self._poner(escuchando=False)
-                if texto == "SIN_VOZ" or (texto and v.es_salida(texto)):
+            while True:
+                llamadas, texto = self.llamadas, "SIN_VOZ"
+                if not v.vad.CORTAR.is_set():
+                    self._poner(escuchando=True)
+                    try:
+                        texto = v.escuchar_voz(v.SEGUNDOS_GRABACION)
+                    finally:
+                        self._poner(escuchando=False)
+                if texto == "SIN_VOZ":
+                    with self.candado:
+                        if self.llamadas != llamadas and not v.vad.CORTAR.is_set():
+                            continue  # lo volvieron a llamar justo al dormirse
+                        self._poner(sesion=False)
+                        cerrada = True
+                    return
+                if texto and v.es_salida(texto):
                     break
                 if not texto:
                     fallos += 1
@@ -386,7 +397,8 @@ class Motor:
             v.log_evento(f"error en la voz del chat: {e!r}")
             nota = "La voz falló. El detalle está en ~/viernes/viernes.log."
         finally:
-            self._poner(sesion=False, nota=nota)
+            if not cerrada:
+                self._poner(sesion=False, nota=nota)
 
     def oir_despertar(self, puerto):
         """Atiende el aviso de la app («viernes») en el mismo puerto que usa el modo voz."""

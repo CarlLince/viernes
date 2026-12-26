@@ -1562,18 +1562,33 @@ def modo_imagen():
 
 
 # ---- qué modelo conviene a cada mensaje
+# Solo órdenes claras para el celular: ante la duda es charla, y contesta el modelo que eligió el usuario.
 _PIDE_ACCION = re.compile(
-    r"^(?:(?:oye|viernes|jefe|por favor|puedes|podrias|quiero que|necesito que|me|y|ahora)[ ,]+)*"
-    r"(?:abr(?:e|es|ir|as)(?:me)?|cierra|cerrar|pon(?:me|er|gas|le)?|reproduce|llama(?:le|r)?|marca(?:le)?|manda(?:le|r|me)?|"
-    r"envia(?:le|r|me)?|busca(?:me|r)?|descarga(?:me|r)?|(?:des)?instala(?:r)?|borra(?:r)?|elimina(?:r)?|guarda(?:r)?|"
-    r"mueve|copia|activa(?:r)?|desactiva(?:r)?|enciende|prende|apaga(?:r)?|toma|toca|revisa|lee(?:me)?|ejecuta|corre|"
-    r"recuerdame|avisame|programa una|edita|recorta|convierte|"
-    r"(?:sube|baja|crea|genera|haz)(?:me|le)? (?:el |la |un |una )?(?:volumen|brillo|archivo|carpeta|foto|captura|nota|script|pdf|alarma))\b"
-    r"|\b(?:bateria|volumen|brillo|wifi|linterna|notificacion(?:es)?|captura de pantalla|whatsapp|alarma|mi (?:pantalla|celular|telefono)|"
-    r"que hora|clima|noticias)\b")
+    r"^(?:(?:oye|viernes|jefe|por favor|porfa|puedes|podrias|quiero que|necesito que|me|y|ahora)[ ,]+)*(?:"
+    r"(?:abr(?:e|es|ir|as)(?:me)?|cierra|cerrar) (?!.*\b(?:ojos|mente|corazon|alma|boca|puertas?|piernas|heridas?)\b)"
+    r"(?:\S+(?: \S+){0,3}$|.{0,15}\b(?:whatsapp|telegram|youtube|spotify|tiktok|instagram|facebook|messenger|chrome|google|gmail|"
+    r"maps|netflix|camara|galeria|ajustes|configuracion|calculadora|calendario|app|aplicacion)\b)|"
+    r"(?:pon(?:me|er|gas|le)?|sub(?:e|ir|ele)|baj(?:a|ar|ale)|quita|ajusta|activar?|desactivar?|enciende|encender|prender?|apagar?|"
+    r"programa(?:me)?|cancela|pausa|crea(?:me|r)?|haz(?:me)?|toma(?:me|r)?|saca(?:me)?) .{0,20}\b(?:volumen|brillo|alarma|"
+    r"temporizador|cronometro|wi-?fi|bluetooth|linterna|modo avion|datos moviles|captura|foto|selfie|carpeta|archivo|recordatorio)\b|"
+    r"(?:pon(?:me|er|gas)?|reproduc(?:e|ir)|toca(?:me)?|pausa|quita) .{0,20}\b(?:musica|cancion(?:es)?|playlist|youtube|spotify)\b|"
+    r"reproduce (?!(?:el|un|la|una) (?:dialogo|escena|conversacion|discurso|estilo|tono)\b)|"
+    r"(?:manda|envia)(?:le|les|r|rle|me)? (?:a \w+ )?(?:(?:un|una|el|la|este|esta|mi) )*(?:mensaje|whatsapp|correo|email|sms|audio|foto|ubicacion)\b|"
+    r"(?:llama(?:r|le|rle)?|marca(?:r|le)?) (?:a|al) (?:(?:mi|la|el) )?\S+$|"
+    r"busca(?:me|r)? (?!(?:una? )?(?:rimas?|palabras?|excusas?|formas?|maneras?|insultos?|sinonimos?|argumentos?|nombres?|ideas?|pretextos?|pelea|bronca|problemas?|consuelo)\b)|"
+    r"(?:descargar?|descargame|(?:des)?instala(?:me|r)?) \S|"
+    r"(?:borrar?|eliminar?|mueve|mover|copiar?|guardar?|renombrar?|comparte|editar?|recortar?|convierte) .{0,30}\b(?:archivos?|carpetas?|"
+    r"fotos?|videos?|descargas|documentos?|capturas?|pdf|notas?|contactos?|app|aplicacion|mensajes?|correos?)\b|"
+    r"(?:lee|leer|leeme|revisar?|muestra(?:me)?|dime|checa) (?:(?:que hay en|la|las|los|el|mi|mis) )*(?:notificacion(?:es)?|mensajes?|correos?|"
+    r"pantalla|agenda|calendario|bateria|hora|clima)\b|"
+    r"ejecutar? .{0,10}\b(?:comando|script)\b|recuerdame |avisame (?:a las|cuando|en)\b|"
+    r"que (?:hora|dia|fecha) es\b|(?:que|como esta(?:ra)?|cual es) (?:el )?clima\b|va a llover\b|"
+    r"(?:cuant[ao]|nivel de) (?:bateria|memoria|espacio)\b|"
+    r"que (?:dice|hay en) (?:mi|la) pantalla\b|(?:que (?:notificaciones|mensajes|correos) tengo|(?:hay|tengo) (?:notificaciones|mensajes|correos))\b|(?:cuales son |dame )?las (?:ultimas )?noticias\b)")
 _PIDE_IMAGEN = re.compile(
-    r"\b(?:dibuja(?:me)?|pinta(?:me)?|ilustra(?:me)?)\b|"
-    r"\b(?:crea|genera|haz|quiero|dame|imagina|disena)(?:r|me)?\b.{0,20}\b(?:imagen(?:es)?|dibujo|ilustracion|retrato|logo|fondo de pantalla|poster)\b")
+    r"^(?:(?:oye|viernes|jefe|por favor|porfa|puedes|podrias|quiero que|me)[ ,]+)*(?:dibujar?|dibujame|dibujes|ilustrar?|ilustrame)\b|"
+    r"\b(?:crea|genera|haz|quiero|dame|disena)(?:r|me)?\b.{0,20}\b(?:imagen(?:es)?|dibujo|ilustracion|retrato(?! psicolog)|logo|"
+    r"fondo de pantalla|poster)\b")
 _DIFICIL = re.compile(
     r"\b(?:codigo|script|programar|programa en|funcion en|ecuacion|demuestra|analiza|compara|a fondo|paso a paso|ensayo|"
     r"plan (?:de|para)|explicame a detalle|ventajas y desventajas)\b")
@@ -1592,9 +1607,13 @@ _principal = ""
 _charlas_libres = set()  # respuestas que ya dio AI Horde: esas sí pueden volver a mandársele
 
 
+def _plano(orden):
+    return normalizar(orden).strip(" \n¿?¡!.")
+
+
 def _de_charla(orden):
     """La orden sin acentos si es pura conversación; "" si lleva archivos o pide hacer algo."""
-    plano = normalizar(orden.strip())
+    plano = _plano(orden)
     return "" if MARCA_ARCHIVOS in orden or _PIDE_ACCION.search(plano) or _PIDE_IMAGEN.search(plano) else plano
 
 
@@ -1602,7 +1621,7 @@ def elegir_para(orden, adjuntos):
     """Decide qué modelo conviene a esta orden."""
     global CON_HERRAMIENTAS, PREFERIDO, EN_RESPALDO, _principal
     CON_HERRAMIENTAS, PREFERIDO = False, ""
-    plano = normalizar(orden.strip())
+    plano = _plano(orden)
     con_archivos = bool(adjuntos) or MARCA_ARCHIVOS in orden
     proveedor = proveedor_de(MODELO_ELEGIDO)
     if proveedor == "horda":
@@ -1637,13 +1656,10 @@ def turnos_de_charla(historial, solo_libres=False):
 
 
 def charlar(cual, historial, solo_libres=False):
-    """Respuesta de un modelo de charla. Lanza horda.ErrorHorda."""
+    """Respuesta de un modelo de charla, que solo recibe la conversación. Lanza horda.ErrorHorda."""
     inicio = time.time()
-    estilo = ESTILO_VOZ if HABLADO or not SALIDA else "Es un chat escrito: puedes usar listas y **negritas**, no tablas."
-    texto = horda.charlar(cual, turnos_de_charla(historial, solo_libres), estilo, corto=HABLADO,
-                          detenido=lambda: _detenido_a > inicio)
-    if horda.NO_ES_CHARLA not in texto:
-        _charlas_libres.add(texto)
+    texto = horda.charlar(cual, turnos_de_charla(historial, solo_libres), detenido=lambda: _detenido_a > inicio)
+    _charlas_libres.add(texto)
     return texto
 
 
@@ -1658,8 +1674,6 @@ def contesta_otro(historial, orden):
         texto = interrumpible(charlar, CHARLA_LIBRE.split(":")[1], list(historial), True)
     except horda.ErrorHorda as e:
         print(f"[Aviso] AI Horde: {e}")
-        return ""
-    if horda.NO_ES_CHARLA in texto:
         return ""
     ULTIMO_MODELO = CHARLA_LIBRE
     return texto
@@ -1998,11 +2012,9 @@ def _resolver_orden(api_key, historial, orden, adjuntos=()):
         llamadas = [p["functionCall"] for p in partes if p.get("functionCall")]
 
         if not llamadas:
-            if proveedor_de(ULTIMO_MODELO or "") == "horda" and horda.NO_ES_CHARLA in texto:
-                # No era charla: lo hace un modelo con herramientas.
-                historial.pop()
-                CON_HERRAMIENTAS = True
-                continue
+            if proveedor_de(ULTIMO_MODELO or "") == "horda":
+                _dar_respuesta(texto)  # tal cual, sin insistirle
+                return
             if not historial_acciones and not modo_imagen() and _SE_NIEGA.search(normalizar(texto[:300])):
                 otra = contesta_otro(historial[:-1], orden)
                 if otra:
