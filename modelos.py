@@ -128,6 +128,7 @@ def catalogo(configurados, url_openrouter=None, venice=None):
                "descripcion": m["descripcion"]} for clave, m in horda.MODELOS.items()]
     lista.append({"id": "pollinations:sana", "nombre": "Pollinations", "grupo": "Imágenes, gratis", "ve": None,
                   "descripcion": "Para generación de imágenes."})
+    lista.append({"id": "venice-bot:web", "nombre": "Venice (Web)", "grupo": "Imágenes, gratis", "ve": None, "descripcion": "Genera imágenes con Venice vía navegador (sin API key)."})
     if venice:
         lista.append({
             "id": venice, "nombre": "Venice", "grupo": "Venice (gasta tu saldo)", "ve": ve_imagenes(venice),

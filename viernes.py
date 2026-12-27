@@ -173,7 +173,7 @@ PROVEEDOR = os.getenv("VIERNES_PROVEEDOR", "gemini").strip().lower()
 def proveedor_de(modelo):
     """'openrouter', 'openai', 'venice', 'horda', 'pollinations' o 'gemini', según el prefijo del modelo en la lista."""
     prefijo = modelo.split(":", 1)[0]
-    return prefijo if prefijo in ("openrouter", "openai", "venice", "horda", "pollinations") else "gemini"
+    return prefijo if prefijo in ("openrouter", "openai", "venice", "venice-bot", "horda", "pollinations") else "gemini"
 
 
 def leer_modelos_openai():
@@ -1558,7 +1558,7 @@ def modelos_en_orden():
 
 def modo_imagen():
     """El usuario eligió Pollinations: lo que escribe es para crear una imagen."""
-    return bool(ENVIAR) and proveedor_de(MODELO_ELEGIDO) == "pollinations" and not CON_HERRAMIENTAS
+    return bool(ENVIAR) and proveedor_de(MODELO_ELEGIDO) in ("pollinations", "venice-bot") and not CON_HERRAMIENTAS
 
 
 # ---- qué modelo conviene a cada mensaje
@@ -1626,7 +1626,7 @@ def elegir_para(orden, adjuntos):
     proveedor = proveedor_de(MODELO_ELEGIDO)
     if proveedor == "horda":
         CON_HERRAMIENTAS = con_archivos or not _de_charla(orden)
-    elif proveedor == "pollinations":
+    elif proveedor in ("pollinations", "venice-bot"):
         CON_HERRAMIENTAS = con_archivos or bool(_PIDE_ACCION.search(plano) and not _PIDE_IMAGEN.search(plano))
     elif not MODELO_ELEGIDO:
         if adjuntos:
@@ -1689,7 +1689,7 @@ def elegir_modelo(modelo):
 def candidatos():
     """Modelos a probar: primero los disponibles (en orden) y al final los que están en pausa."""
     ahora = time.time()
-    lista = modelos_en_orden()
+    lista = [m for m in modelos_en_orden() if proveedor_de(m) not in ("pollinations", "venice-bot")]
     libres = [m for m in lista if PAUSAS.get(m, 0) <= ahora]
     return libres + [m for m in lista if m not in libres]
 
@@ -1712,6 +1712,8 @@ def llamar_modelo(api_key, historial, modelo):
                              extra={"venice_parameters": {"include_venice_system_prompt": False}})
     if proveedor == "openai":
         return llamar_openai(historial, modelo.split(":", 1)[1])
+    if proveedor == "venice-bot":
+        raise ErrorGemini(400, "Venice (Web) es solo para crear imágenes, no para charla.")
     return llamar_gemini(api_key, historial, modelo)
 
 
@@ -1869,7 +1871,8 @@ def crear_imagen(argumentos):
     descripcion = str(argumentos.get("descripcion", "")).strip()
     if not descripcion:
         return {"error": "ERROR: falta la descripción de la imagen."}
-    con_venice = bool(VENICE_KEY) and proveedor_de(MODELO_ELEGIDO) != "pollinations"
+    es_venice_bot = str(MODELO_ELEGIDO).startswith("venice-bot:")
+    con_venice = es_venice_bot or (bool(VENICE_KEY) and proveedor_de(MODELO_ELEGIDO) != "pollinations")
     tope = MAX_IMAGENES if con_venice else MAX_IMAGENES_GRATIS
     if _imagenes_creadas >= tope:
         return {"error": f"Ya creaste {tope} imágenes en esta orden. Pregunta al usuario si quiere más."}
@@ -1878,7 +1881,11 @@ def crear_imagen(argumentos):
     camino = None
     if con_venice:
         try:
-            camino = interrumpible(imagenes.con_venice, VENICE_URL, VENICE_KEY, VENICE_IMAGEN, descripcion, forma)
+            if es_venice_bot:
+                from venice_bot import generar_imagen_venice_bot
+                camino = interrumpible(generar_imagen_venice_bot, descripcion, VENICE_IMAGEN, forma)
+            else:
+                camino = interrumpible(imagenes.con_venice, VENICE_URL, VENICE_KEY, VENICE_IMAGEN, descripcion, forma)
         except imagenes.ErrorImagen as e:
             avisar(f"{e} Pruebo con Pollinations.")
     if not camino:

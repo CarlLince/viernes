@@ -90,3 +90,14 @@ def con_venice(url, clave, modelo, descripcion, forma="cuadrada"):
         raise ErrorImagen("Venice tardó demasiado en crear la imagen.") from None
     except (OSError, ValueError, AttributeError) as e:
         raise ErrorImagen(f"No pude pedir la imagen a Venice: {e}") from None
+
+
+def generar_venice(url, clave, modelo, descripcion, forma="cuadrada"):
+    if os.getenv("VIERNES_VENICE_MODO", "api").strip().lower() == "bot":
+        from venice_bot import generar_imagen_venice_bot
+        return generar_imagen_venice_bot(
+            descripcion=descripcion,
+            modelo=modelo,
+            forma=forma,
+        )
+    return con_venice(url, clave, modelo, descripcion, forma=forma)
